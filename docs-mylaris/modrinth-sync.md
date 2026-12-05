@@ -4,7 +4,7 @@ Mylaris Launcher поддерживает автоматическое отсл�
 
 ## Как работает синхронизация
 
-1. При запуске и каждые 15 минут лаунчер проверяет установленную версию `Modrinth App` (через `Modrinth App.exe` и реестр Windows) и ленту релизов `https://launcher-files.modrinth.com/updates.json`.
+1. При запуске и каждые 15 минут лаунчер проверяет ленту релизов `https://launcher-files.modrinth.com/updates.json` и ветку `origin/main` напрямую по сети, без обращения к локально установленному `Modrinth App` или реестру Windows.
 2. Если обнаружена более новая версия Modrinth App и включена опция автоматической синхронизации в **Настройки -> Управление ресурсами -> Синхронизация обновлений с Modrinth App**, запускается скрипт `scripts/sync-modrinth-update.ps1`.
 3. В изолированном временном `git worktree` подтягиваются коммиты `origin/main` и объединяются с веткой `mylaris`, проверяются `pnpm install`, `npx vue-tsc --noEmit`, `npx vite build` и выполняется сборка `cargo build -p theseus_gui` в отдельной папке `.sync-target`.
 4. При открытом Mylaris обновлённый бинарный файл подготавливается в `%APPDATA%\MylarisLauncher\pending\theseus_gui.exe`, после чего появляется кнопка **«Перезапустить и применить»** для безопасной замены и перезапуска.

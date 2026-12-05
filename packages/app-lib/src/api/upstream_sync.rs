@@ -24,8 +24,6 @@ pub struct PersistedSyncState {
     pub status: String,
     pub synced_modrinth_version: Option<String>,
     pub synced_upstream_commit: Option<String>,
-    pub installed_modrinth_version: Option<String>,
-    pub installed_modrinth_path: Option<String>,
     pub online_modrinth_version: Option<String>,
     pub online_pub_date: Option<String>,
     pub online_notes: Option<String>,
@@ -45,8 +43,6 @@ impl Default for PersistedSyncState {
             status: "up_to_date".to_string(),
             synced_modrinth_version: None,
             synced_upstream_commit: None,
-            installed_modrinth_version: None,
-            installed_modrinth_path: None,
             online_modrinth_version: None,
             online_pub_date: None,
             online_notes: None,
@@ -69,8 +65,6 @@ pub struct ModrinthSyncStatus {
     pub status: String,
     pub synced_modrinth_version: Option<String>,
     pub synced_upstream_commit: Option<String>,
-    pub installed_modrinth_version: Option<String>,
-    pub installed_modrinth_path: Option<String>,
     pub online_modrinth_version: Option<String>,
     pub online_pub_date: Option<String>,
     pub online_notes: Option<String>,
@@ -214,66 +208,6 @@ async fn current_repo_head_short() -> Option<String> {
     if s.is_empty() { None } else { Some(s) }
 }
 
-async fn read_installed_modrinth_info() -> (Option<String>, Option<String>) {
-    #[cfg(windows)]
-    {
-        let script = r#"
-$exeCandidates = @(
-    (Join-Path $env:LOCALAPPDATA 'Modrinth App\Modrinth App.exe'),
-    (Join-Path $env:ProgramFiles 'Modrinth App\Modrinth App.exe'),
-    (Join-Path ${env:ProgramFiles(x86)} 'Modrinth App\Modrinth App.exe')
-) | Where-Object { $_ }
-foreach ($c in $exeCandidates) {
-    if (Test-Path -LiteralPath $c) {
-        $vi = (Get-Item -LiteralPath $c).VersionInfo
-        $v = if ($vi.ProductVersion) { $vi.ProductVersion } else { $vi.FileVersion }
-        if ($v) {
-            Write-Output ($v.Trim() + "`n" + $c)
-            exit 0
-        }
-    }
-}
-foreach ($rp in @('HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*','HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*')) {
-    $e = Get-ItemProperty $rp -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -like '*Modrinth*' -and $_.DisplayVersion } | Select-Object -First 1
-    if ($e) {
-        $loc = if ($e.InstallLocation) { $e.InstallLocation.Trim('"') } else { '' }
-        Write-Output ($e.DisplayVersion.ToString().Trim() + "`n" + $loc)
-        exit 0
-    }
-}
-"#;
-        let mut cmd = tokio::process::Command::new("powershell");
-        cmd.args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-WindowStyle",
-            "Hidden",
-            "-Command",
-            script,
-        ])
-        .creation_flags(CREATE_NO_WINDOW);
-
-        if let Ok(output) = cmd.output().await
-            && output.status.success()
-        {
-            let text = String::from_utf8_lossy(&output.stdout);
-            let mut lines = text.lines();
-            let ver = lines
-                .next()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_string);
-            let path = lines
-                .next()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_string);
-            return (ver, path);
-        }
-    }
-    (None, None)
-}
-
 async fn fetch_online_modrinth_release() -> Option<OnlineModrinthRelease> {
     let response = REQWEST_CLIENT
         .get(MODRINTH_UPDATES_URL)
@@ -316,30 +250,17 @@ async fn is_sync_lock_active() -> bool {
         .is_ok_and(|elapsed| elapsed < Duration::from_secs(45 * 60))
 }
 
-fn max_version(a: Option<&str>, b: Option<&str>) -> Option<String> {
-    match (a.filter(|s| !s.trim().is_empty()), b.filter(|s| !s.trim().is_empty())) {
-        (Some(va), Some(vb)) => {
-            if compare_semver(va, vb) == Ordering::Less {
-                Some(vb.to_string())
-            } else {
-                Some(va.to_string())
-            }
-        }
-        (Some(va), None) => Some(va.to_string()),
-        (None, Some(vb)) => Some(vb.to_string()),
-        (None, None) => None,
-    }
-}
-
 fn build_status(
     state: PersistedSyncState,
     background_task_installed: bool,
     pending_binary_ready: bool,
 ) -> ModrinthSyncStatus {
-    let latest_modrinth_version = max_version(
-        state.installed_modrinth_version.as_deref(),
-        state.online_modrinth_version.as_deref(),
-    );
+    let latest_modrinth_version = state
+        .online_modrinth_version
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
 
     let update_available = match (
         latest_modrinth_version.as_deref(),
@@ -356,8 +277,6 @@ fn build_status(
         status: state.status,
         synced_modrinth_version: state.synced_modrinth_version,
         synced_upstream_commit: state.synced_upstream_commit,
-        installed_modrinth_version: state.installed_modrinth_version,
-        installed_modrinth_path: state.installed_modrinth_path,
         online_modrinth_version: state.online_modrinth_version,
         online_pub_date: state.online_pub_date,
         online_notes: state.online_notes,
@@ -377,14 +296,6 @@ pub async fn get_modrinth_update_sync_status(
     check_online: bool,
 ) -> crate::Result<ModrinthSyncStatus> {
     let mut state = load_state().await;
-
-    let (installed_ver, installed_path) = read_installed_modrinth_info().await;
-    if installed_ver.is_some() {
-        state.installed_modrinth_version = installed_ver;
-    }
-    if installed_path.is_some() {
-        state.installed_modrinth_path = installed_path;
-    }
 
     if state.synced_upstream_commit.is_none() {
         state.synced_upstream_commit = current_repo_head_short().await;
@@ -415,10 +326,12 @@ pub async fn get_modrinth_update_sync_status(
         state.status = "up_to_date".to_string();
     }
 
-    let latest = max_version(
-        state.installed_modrinth_version.as_deref(),
-        state.online_modrinth_version.as_deref(),
-    );
+    let latest = state
+        .online_modrinth_version
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
     let newer_than_synced = match (latest.as_deref(), state.synced_modrinth_version.as_deref()) {
         (Some(l), Some(s)) => compare_semver(l, s) == Ordering::Greater,
         (Some(_), None) => true,
@@ -460,23 +373,18 @@ pub async fn start_modrinth_update_sync(force: bool) -> crate::Result<ModrinthSy
         return Ok(build_status(state, bg_installed, pending_ready));
     }
 
-    let (installed_ver, installed_path) = read_installed_modrinth_info().await;
-    if installed_ver.is_some() {
-        state.installed_modrinth_version = installed_ver;
-    }
-    if installed_path.is_some() {
-        state.installed_modrinth_path = installed_path;
-    }
     if let Some(release) = fetch_online_modrinth_release().await
         && let Some(ver) = release.version.filter(|s| !s.trim().is_empty())
     {
         state.online_modrinth_version = Some(ver);
     }
 
-    let latest = max_version(
-        state.installed_modrinth_version.as_deref(),
-        state.online_modrinth_version.as_deref(),
-    );
+    let latest = state
+        .online_modrinth_version
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
 
     state.status = "syncing".to_string();
     state.conflict_files.clear();
@@ -652,7 +560,7 @@ mod tests {
         assert_eq!(back.auto_sync_enabled, def.auto_sync_enabled);
         assert_eq!(back.status, "up_to_date");
 
-        let partial = r#"{"syncedModrinthVersion":"0.24.0","autoSyncEnabled":false}"#;
+        let partial = r#"{"syncedModrinthVersion":"0.24.0","installedModrinthVersion":"0.24.0","autoSyncEnabled":false}"#;
         let parsed: PersistedSyncState = serde_json::from_str(partial).unwrap();
         assert!(!parsed.auto_sync_enabled);
         assert_eq!(parsed.synced_modrinth_version.as_deref(), Some("0.24.0"));

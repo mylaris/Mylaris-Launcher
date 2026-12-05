@@ -35,12 +35,10 @@ const t = computed(() =>
 		? {
 				title: 'Синхронизация обновлений с Modrinth App',
 				description:
-					'Автоматически отслеживает обновления оригинального Modrinth App, подтягивает изменения в ветку mylaris и пересобирает Mylaris Launcher без потери ваших функций и тем.',
+					'Автоматически отслеживает обновления оригинального Modrinth App напрямую через сеть (без обращения к локально установленному лаунчеру), подтягивает изменения в ветку mylaris и пересобирает Mylaris Launcher без потери ваших функций и тем.',
 				checkNow: 'Проверить обновления',
 				baseLabel: 'База Mylaris',
-				installedLabel: 'Modrinth App на ПК',
-				onlineLabel: 'Последний релиз',
-				notInstalled: 'Не найден на ПК',
+				onlineLabel: 'Последний релиз (онлайн)',
 				unknown: 'Неизвестно',
 				autoSyncTitle: 'Автоматическая синхронизация при обновлении Modrinth App',
 				autoSyncDesc:
@@ -68,12 +66,10 @@ const t = computed(() =>
 		: {
 				title: 'Modrinth App Update Synchronization',
 				description:
-					'Tracks updates to official Modrinth App, merges upstream improvements onto branch mylaris, and rebuilds Mylaris Launcher while preserving all custom features and themes.',
+					'Tracks official Modrinth App releases online (without reading any local Modrinth App installation), merges upstream changes onto branch mylaris, and rebuilds Mylaris Launcher while preserving all custom features and themes.',
 				checkNow: 'Check for updates',
 				baseLabel: 'Mylaris base',
-				installedLabel: 'Installed Modrinth App',
-				onlineLabel: 'Latest release',
-				notInstalled: 'Not installed locally',
+				onlineLabel: 'Latest release (online)',
 				unknown: 'Unknown',
 				autoSyncTitle: 'Automatically sync when Modrinth App updates',
 				autoSyncDesc:
@@ -236,7 +232,7 @@ onUnmounted(() => {
 			</Button>
 		</div>
 
-		<div v-if="status" class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+		<div v-if="status" class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
 			<div class="rounded-xl bg-surface-2 px-3 py-2 border border-solid border-surface-4">
 				<div class="text-xs text-secondary">{{ t.baseLabel }}</div>
 				<div class="text-sm font-semibold text-contrast truncate mt-0.5">
@@ -248,16 +244,6 @@ onUnmounted(() => {
 					<span v-if="status.syncedUpstreamCommit" class="text-xs font-normal text-secondary">
 						({{ status.syncedUpstreamCommit }})
 					</span>
-				</div>
-			</div>
-			<div class="rounded-xl bg-surface-2 px-3 py-2 border border-solid border-surface-4">
-				<div class="text-xs text-secondary">{{ t.installedLabel }}</div>
-				<div class="text-sm font-semibold text-contrast truncate mt-0.5">
-					{{
-						status.installedModrinthVersion
-							? `v${status.installedModrinthVersion}`
-							: t.notInstalled
-					}}
 				</div>
 			</div>
 			<div class="rounded-xl bg-surface-2 px-3 py-2 border border-solid border-surface-4">

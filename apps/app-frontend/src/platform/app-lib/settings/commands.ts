@@ -112,8 +112,6 @@ export interface ModrinthSyncStatus {
 		| string
 	syncedModrinthVersion: string | null
 	syncedUpstreamCommit: string | null
-	installedModrinthVersion: string | null
-	installedModrinthPath: string | null
 	onlineModrinthVersion: string | null
 	onlinePubDate: string | null
 	onlineNotes: string | null
