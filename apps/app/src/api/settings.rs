@@ -14,7 +14,9 @@ pub fn init<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
             default_app_directory,
             detect_original_launcher,
             link_original_launcher,
-            unlink_original_launcher
+            unlink_original_launcher,
+            settings_sandbox_unavailable_reason,
+            reset_analytics_installation_id
         ])
         .build()
 }
@@ -51,6 +53,11 @@ pub async fn unlink_original_launcher() -> Result<()> {
 }
 
 #[tauri::command]
+pub async fn settings_sandbox_unavailable_reason() -> Result<Option<String>> {
+    Ok(settings::sandbox_unavailable_reason().await?)
+}
+
+#[tauri::command]
 pub async fn store_usage() -> Result<settings::StoreUsage> {
     Ok(settings::store_usage().await?)
 }
@@ -79,6 +86,15 @@ pub async fn settings_get() -> Result<Settings> {
 pub async fn settings_set(settings: Settings) -> Result<()> {
     settings::set(settings).await?;
     Ok(())
+}
+
+/// Replaces the analytics installation ID with a new random one and returns
+/// it.
+///
+/// invoke('plugin:settings|reset_analytics_installation_id')
+#[tauri::command]
+pub async fn reset_analytics_installation_id() -> Result<uuid::Uuid> {
+    Ok(theseus::analytics::reset_installation_id().await?)
 }
 
 #[tauri::command]

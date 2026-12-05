@@ -1,5 +1,6 @@
 #![recursion_limit = "256"]
 
+use anyhow::anyhow;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -25,6 +26,7 @@ use crate::util::anrok;
 use crate::util::archon::ArchonClient;
 use crate::util::http::HttpClient;
 use crate::util::ratelimit::{AsyncRateLimiter, GCRAParameters};
+use crate::util::temporal::TemporalClient;
 use crate::util::tiltify::TiltifyClient;
 use sync::friends::{FRIENDS_CHANNEL_NAME, handle_pubsub};
 use url::Url;
@@ -44,6 +46,7 @@ pub mod search;
 pub mod sync;
 pub mod util;
 pub mod validate;
+pub mod workflow;
 
 #[cfg(feature = "test")]
 pub mod test;
@@ -66,6 +69,8 @@ pub struct LabrinthConfig {
     pub search_state: web::Data<search::SearchState>,
     pub session_queue: web::Data<AuthQueue>,
     pub project_flag_engine: web::Data<ProjectFlagEngine>,
+    pub project_mutations:
+        web::Data<routes::v3::projects::mutation::ProjectMutations>,
     pub payouts_queue: web::Data<PayoutsQueue>,
     pub active_sockets: web::Data<ActiveSockets>,
     pub rate_limiter: web::Data<AsyncRateLimiter>,
@@ -77,6 +82,7 @@ pub struct LabrinthConfig {
     pub http_client: web::Data<HttpClient>,
     pub tiltify_client: web::Data<TiltifyClient>,
     pub kafka_client: web::Data<util::kafka::KafkaClientState>,
+    pub temporal_client: web::Data<TemporalClient>,
     pub webauthn: web::Data<Webauthn>,
 }
 
@@ -94,6 +100,8 @@ pub fn app_setup(
     email_queue: EmailQueue,
     gotenberg_client: GotenbergClient,
     kafka_client: web::Data<util::kafka::KafkaClientState>,
+    temporal_client: web::Data<TemporalClient>,
+    config: crate::env::Config,
     enable_background_tasks: bool,
 ) -> LabrinthConfig {
     info!("Starting labrinth on {}", &ENV.BIND_ADDR);
@@ -144,20 +152,6 @@ pub fn app_setup(
     });
 
     if enable_background_tasks {
-        // Changes statuses of scheduled projects/versions
-        let pool_ref = pool.clone();
-        // TODO: Clear cache when these are run
-        scheduler.run(Duration::from_secs(60 * 5), move || {
-            let pool_ref = pool_ref.clone();
-            async move {
-                if let Err(e) =
-                    background_task::release_scheduled(pool_ref).await
-                {
-                    warn!("Syncing scheduled releases failed: {e:#}");
-                }
-            }
-        });
-
         let pool_ref = pool.clone();
         let redis_ref = redis_pool.clone();
         let stripe_client_ref = stripe_client.clone();
@@ -248,6 +242,7 @@ pub fn app_setup(
             ro_pool.clone(),
             redis_pool.clone(),
             file_host.clone().into_inner(),
+            config.project_flags.clone(),
         )
         .expect("failed to create project flag engine"),
     );
@@ -264,6 +259,12 @@ pub fn app_setup(
         search_state,
         session_queue,
         project_flag_engine,
+        project_mutations: web::Data::new(
+            routes::v3::projects::mutation::ProjectMutations {
+                temporal: temporal_client.clone(),
+                project_flags: config.project_flags,
+            },
+        ),
         payouts_queue: web::Data::new(PayoutsQueue::new()),
         active_sockets,
         rate_limiter: limiter,
@@ -273,6 +274,7 @@ pub fn app_setup(
         http_client,
         tiltify_client,
         kafka_client,
+        temporal_client,
         archon_client: web::Data::new(
             ArchonClient::from_env()
                 .expect("ARCHON_URL and PYRO_API_KEY must be set"),
@@ -295,16 +297,16 @@ pub fn app_data_config(
     labrinth_config: LabrinthConfig,
 ) {
     cfg.app_data(web::FormConfig::default().error_handler(|err, _req| {
-        routes::ApiError::Request(eyre::eyre!("{err}")).into()
+        routes::ApiError::Request(anyhow!("{err}")).into()
     }))
     .app_data(web::PathConfig::default().error_handler(|err, _req| {
-        routes::ApiError::Request(eyre::eyre!("{err}")).into()
+        routes::ApiError::Request(anyhow!("{err}")).into()
     }))
     .app_data(web::QueryConfig::default().error_handler(|err, _req| {
-        routes::ApiError::Request(eyre::eyre!("{err}")).into()
+        routes::ApiError::Request(anyhow!("{err}")).into()
     }))
     .app_data(web::JsonConfig::default().error_handler(|err, _req| {
-        routes::ApiError::Request(eyre::eyre!("{err}")).into()
+        routes::ApiError::Request(anyhow!("{err}")).into()
     }))
     .app_data(web::Data::new(labrinth_config.redis_pool.clone()))
     .app_data(web::Data::new(labrinth_config.pool.clone()))
@@ -319,6 +321,7 @@ pub fn app_data_config(
     .app_data(labrinth_config.tiltify_client.clone())
     .app_data(labrinth_config.session_queue.clone())
     .app_data(labrinth_config.project_flag_engine.clone())
+    .app_data(labrinth_config.project_mutations.clone())
     .app_data(labrinth_config.payouts_queue.clone())
     .app_data(labrinth_config.email_queue.clone())
     .app_data(web::Data::new(labrinth_config.ip_salt.clone()))
@@ -329,6 +332,7 @@ pub fn app_data_config(
     .app_data(web::Data::new(labrinth_config.anrok_client.clone()))
     .app_data(labrinth_config.rate_limiter.clone())
     .app_data(labrinth_config.kafka_client.clone())
+    .app_data(labrinth_config.temporal_client.clone())
     .app_data(labrinth_config.search_state.clone())
     .app_data(labrinth_config.webauthn.clone());
 }
