@@ -537,7 +537,8 @@ $taskName = 'MylarisModrinthUpdateSync'
 $scriptPath = $env:MYLARIS_SYNC_SCRIPT
 $arg = "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$scriptPath`" -Quiet"
 $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $arg
-$t1 = New-ScheduledTaskTrigger -AtLogOn
+$logonUser = if ($env:USERDOMAIN) { "$env:USERDOMAIN\$env:USERNAME" } else { $env:USERNAME }
+$t1 = New-ScheduledTaskTrigger -AtLogOn -User $logonUser
 $t2 = New-ScheduledTaskTrigger -Once -At ([DateTime]::Now.AddMinutes(2)) -RepetitionInterval (New-TimeSpan -Minutes 30)
 $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Hours 1) -Hidden
 Register-ScheduledTask -TaskName $taskName -Action $action -Trigger @($t1, $t2) -Settings $settings -Description 'Synchronizes upstream Modrinth App updates into Mylaris Launcher' -Force | Out-Null
