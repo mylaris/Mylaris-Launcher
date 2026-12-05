@@ -15,6 +15,10 @@ pub fn init<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
             detect_original_launcher,
             link_original_launcher,
             unlink_original_launcher,
+            get_modrinth_update_sync_status,
+            start_modrinth_update_sync,
+            set_modrinth_auto_sync,
+            apply_pending_modrinth_update,
             settings_sandbox_unavailable_reason,
             reset_analytics_installation_id
         ])
@@ -50,6 +54,39 @@ pub async fn link_original_launcher(
 #[tauri::command]
 pub async fn unlink_original_launcher() -> Result<()> {
     Ok(theseus::original_launcher::unlink_original_launcher().await?)
+}
+
+#[tauri::command]
+pub async fn get_modrinth_update_sync_status(
+    check_online: Option<bool>,
+) -> Result<theseus::upstream_sync::ModrinthSyncStatus> {
+    Ok(theseus::upstream_sync::get_modrinth_update_sync_status(
+        check_online.unwrap_or(true),
+    )
+    .await?)
+}
+
+#[tauri::command]
+pub async fn start_modrinth_update_sync(
+    force: Option<bool>,
+) -> Result<theseus::upstream_sync::ModrinthSyncStatus> {
+    Ok(theseus::upstream_sync::start_modrinth_update_sync(force.unwrap_or(false)).await?)
+}
+
+#[tauri::command]
+pub async fn set_modrinth_auto_sync(
+    enabled: bool,
+) -> Result<theseus::upstream_sync::ModrinthSyncStatus> {
+    Ok(theseus::upstream_sync::set_modrinth_auto_sync(enabled).await?)
+}
+
+#[tauri::command]
+pub async fn apply_pending_modrinth_update<R: Runtime>(
+    app: tauri::AppHandle<R>,
+) -> Result<()> {
+    theseus::upstream_sync::apply_pending_modrinth_update().await?;
+    app.exit(0);
+    Ok(())
 }
 
 #[tauri::command]

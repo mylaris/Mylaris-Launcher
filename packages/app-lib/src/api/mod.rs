@@ -21,6 +21,7 @@ pub mod server_address;
 pub mod settings;
 pub mod tags;
 pub mod upload;
+pub mod upstream_sync;
 pub mod users;
 pub mod worlds;
 
@@ -56,6 +57,7 @@ pub mod prelude {
         install, instance, jre, metadata, minecraft_auth, mr_auth,
         onboarding_checklist, original_launcher, pack, process, settings,
         state::{ReleaseChannel, db_backup::app_db_backup_dir},
+        upstream_sync,
         util::{
             io::{IOError, canonicalize},
             network::{is_network_metered, tcp_listen_any_loopback},

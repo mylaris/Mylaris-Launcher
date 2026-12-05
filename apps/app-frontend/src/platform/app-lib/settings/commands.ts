@@ -51,6 +51,53 @@ export function unlinkOriginalLauncher(): Promise<void> {
 	return invoke('plugin:settings|unlink_original_launcher')
 }
 
+export interface ModrinthSyncStatus {
+	autoSyncEnabled: boolean
+	backgroundTaskInstalled: boolean
+	status:
+		| 'up_to_date'
+		| 'update_available'
+		| 'syncing'
+		| 'ready_to_restart'
+		| 'conflict'
+		| 'error'
+		| string
+	syncedModrinthVersion: string | null
+	syncedUpstreamCommit: string | null
+	installedModrinthVersion: string | null
+	installedModrinthPath: string | null
+	onlineModrinthVersion: string | null
+	onlinePubDate: string | null
+	onlineNotes: string | null
+	latestModrinthVersion: string | null
+	targetVersion: string | null
+	pendingUpstreamCommit: string | null
+	pendingBinaryReady: boolean
+	updateAvailable: boolean
+	conflictFiles: string[]
+	message: string | null
+	lastCheckedAt: string | null
+	lastSyncAt: string | null
+}
+
+export function getModrinthUpdateSyncStatus(
+	checkOnline = true,
+): Promise<ModrinthSyncStatus> {
+	return invoke('plugin:settings|get_modrinth_update_sync_status', { checkOnline })
+}
+
+export function startModrinthUpdateSync(force = false): Promise<ModrinthSyncStatus> {
+	return invoke('plugin:settings|start_modrinth_update_sync', { force })
+}
+
+export function setModrinthAutoSync(enabled: boolean): Promise<ModrinthSyncStatus> {
+	return invoke('plugin:settings|set_modrinth_auto_sync', { enabled })
+}
+
+export function applyPendingModrinthUpdate(): Promise<void> {
+	return invoke('plugin:settings|apply_pending_modrinth_update')
+}
+
 export function getSandboxUnavailableReason(): Promise<string | null> {
 	return invoke('plugin:settings|settings_sandbox_unavailable_reason')
 }

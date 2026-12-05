@@ -348,6 +348,10 @@ fn main() {
                         "detect_original_launcher",
                         "link_original_launcher",
                         "unlink_original_launcher",
+                        "get_modrinth_update_sync_status",
+                        "start_modrinth_update_sync",
+                        "set_modrinth_auto_sync",
+                        "apply_pending_modrinth_update",
                         "settings_sandbox_unavailable_reason",
                         "reset_analytics_installation_id",
                     ])

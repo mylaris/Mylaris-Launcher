@@ -178,6 +178,11 @@ import {
 } from '@/pages/instance/query-options'
 import { createFileDownload } from '@/platform/adapters/file-download'
 import { createIconCache } from '@/platform/adapters/icon-cache'
+import {
+	applyPendingModrinthUpdate,
+	getModrinthUpdateSyncStatus,
+	startModrinthUpdateSync,
+} from '@/platform/app-lib/settings/commands'
 import { createAppClient } from '@/platform/modrinth-client'
 import {
 	appUpdateState,
@@ -529,6 +534,7 @@ onMounted(async () => {
 	document.addEventListener('fullscreenchange', handleFullscreenChange)
 
 	checkUpdates()
+	void checkModrinthUpstreamSync()
 })
 
 onUnmounted(async () => {
@@ -538,6 +544,7 @@ onUnmounted(async () => {
 	document.removeEventListener('fullscreenchange', handleFullscreenChange)
 	unlistenEditMenu?.()
 	clearDelayedUpdatePopup()
+	clearModrinthUpstreamTimers()
 
 	if (fullscreenAdsWindowHold) {
 		fullscreenAdsWindowHold = false
@@ -1891,6 +1898,124 @@ setAppUpdateActions({
 	install: installUpdate,
 	changelog: () => openUrl('https://modrinth.com/news/changelog?filter=app'),
 })
+
+let upstreamSyncPollTimer = null
+let upstreamSyncIntervalTimer = null
+let lastUpstreamNotifiedKey = null
+
+function clearModrinthUpstreamTimers() {
+	if (upstreamSyncPollTimer !== null) {
+		clearInterval(upstreamSyncPollTimer)
+		upstreamSyncPollTimer = null
+	}
+	if (upstreamSyncIntervalTimer !== null) {
+		clearTimeout(upstreamSyncIntervalTimer)
+		upstreamSyncIntervalTimer = null
+	}
+}
+
+function showModrinthUpstreamReadyToast(syncStatus) {
+	const ver = syncStatus.targetVersion || syncStatus.latestModrinthVersion || 'latest'
+	const key = `ready:${ver}`
+	if (lastUpstreamNotifiedKey === key) return
+	lastUpstreamNotifiedKey = key
+	const ru = /^(ru|uk|be|kk)/i.test(i18n.global.locale.value)
+	addPopupNotification({
+		contentType: 'standard',
+		title: ru ? 'Обновление Mylaris готово' : 'Mylaris update ready',
+		text: ru
+			? `Подготовлено обновление на базе Modrinth App v${ver}. Перезапустите лаунчер для применения.`
+			: `Update based on Modrinth App v${ver} is built and ready. Restart to apply it.`,
+		type: 'success',
+		autoCloseMs: null,
+		buttons: [
+			{
+				label: ru ? 'Перезапустить и применить' : 'Restart & apply',
+				action: () => applyPendingModrinthUpdate().catch(handleError),
+				color: 'brand',
+			},
+		],
+	})
+}
+
+function showModrinthUpstreamAvailableToast(syncStatus) {
+	const ver = syncStatus.latestModrinthVersion || syncStatus.targetVersion
+	if (!ver) return
+	const key = `avail:${ver}`
+	if (lastUpstreamNotifiedKey === key) return
+	lastUpstreamNotifiedKey = key
+	const ru = /^(ru|uk|be|kk)/i.test(i18n.global.locale.value)
+	addPopupNotification({
+		contentType: 'standard',
+		title: ru ? 'Доступно обновление Modrinth App' : 'Modrinth App update available',
+		text: ru
+			? `Вышла новая версия Modrinth App v${ver}. Можно синхронизировать её с Mylaris Launcher.`
+			: `Modrinth App v${ver} is available and can be synced into Mylaris Launcher.`,
+		type: 'info',
+		autoCloseMs: null,
+		buttons: [
+			{
+				label: ru ? 'Обновить Mylaris' : 'Update Mylaris',
+				action: () => {
+					void startModrinthUpdateSync(false)
+						.then(() => startUpstreamSyncPolling())
+						.catch(handleError)
+				},
+				color: 'brand',
+			},
+		],
+	})
+}
+
+function startUpstreamSyncPolling() {
+	if (upstreamSyncPollTimer !== null) return
+	upstreamSyncPollTimer = setInterval(async () => {
+		try {
+			const next = await getModrinthUpdateSyncStatus(false)
+			if (next.status !== 'syncing') {
+				if (upstreamSyncPollTimer !== null) {
+					clearInterval(upstreamSyncPollTimer)
+					upstreamSyncPollTimer = null
+				}
+				if (next.pendingBinaryReady) {
+					showModrinthUpstreamReadyToast(next)
+				}
+			}
+		} catch {
+			// Ignore transient poll errors.
+		}
+	}, 5000)
+}
+
+async function checkModrinthUpstreamSync() {
+	try {
+		const syncStatus = await getModrinthUpdateSyncStatus(true)
+		if (syncStatus.pendingBinaryReady) {
+			showModrinthUpstreamReadyToast(syncStatus)
+		} else if (syncStatus.status === 'syncing') {
+			startUpstreamSyncPolling()
+		} else if (
+			syncStatus.updateAvailable &&
+			syncStatus.autoSyncEnabled &&
+			syncStatus.status !== 'conflict' &&
+			syncStatus.status !== 'error'
+		) {
+			await startModrinthUpdateSync(false)
+			startUpstreamSyncPolling()
+		} else if (syncStatus.updateAvailable && !syncStatus.autoSyncEnabled) {
+			showModrinthUpstreamAvailableToast(syncStatus)
+		}
+	} catch (error) {
+		console.warn('Modrinth upstream sync check failed:', error)
+	} finally {
+		if (upstreamSyncIntervalTimer !== null) {
+			clearTimeout(upstreamSyncIntervalTimer)
+		}
+		upstreamSyncIntervalTimer = setTimeout(() => {
+			void checkModrinthUpstreamSync()
+		}, 15 * 60 * 1000)
+	}
+}
 
 async function openModrinthProjectLinkInApp(parsed) {
 	const { slug, pathSuffix, url } = parsed

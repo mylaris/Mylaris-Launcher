@@ -313,13 +313,9 @@ async function logout(id: string) {
 	} else {
 		emit('change')
 	}
-<<<<<<< HEAD
 	if (accounts.value.length === 0) {
 		void refreshOriginalDetection()
 	}
-	trackEvent('AccountLogOut')
-=======
->>>>>>> origin/main
 }
 
 useAppEvent('process', async (e) => {

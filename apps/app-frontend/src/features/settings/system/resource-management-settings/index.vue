@@ -7,6 +7,7 @@ import { appSettingsKeys, get, set } from '@/helpers/settings.ts'
 
 import AppDirectorySettings from './app-directory/index.vue'
 import ContentStorageSettings from './content-storage.vue'
+import ModrinthUpdateSyncSettings from './modrinth-update-sync-settings.vue'
 import OriginalLauncherSettings from './original-launcher-settings.vue'
 
 const { formatMessage } = useVIntl()
@@ -57,6 +58,7 @@ watch(
 	<div class="flex flex-col gap-6">
 		<ContentStorageSettings />
 		<OriginalLauncherSettings />
+		<ModrinthUpdateSyncSettings />
 		<AppDirectorySettings />
 
 		<div class="flex flex-col gap-2.5">
