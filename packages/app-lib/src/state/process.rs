@@ -16,7 +16,7 @@ use quick_xml::Reader;
 use quick_xml::events::Event;
 use serde::Deserialize;
 use serde::Serialize;
-use sqlx::SqlitePool;
+use sqlx::{Row, SqlitePool};
 use std::collections::VecDeque;
 use std::fmt::Debug;
 use std::fs::File;
@@ -137,6 +137,38 @@ pub(crate) async fn running_process_start_times(
             .collect()
     })
     .await?)
+}
+
+fn process_matches_persisted_start_time(
+    started_at: i64,
+    persisted_start_time: i64,
+) -> bool {
+    started_at.abs_diff(persisted_start_time) <= 2
+}
+
+async fn kill_persisted_pid(pid: i64, persisted_start_time: i64) -> crate::Result<()> {
+    tokio::task::spawn_blocking(move || {
+        let Some(raw_pid) = u32::try_from(pid).ok() else {
+            return;
+        };
+        let target_pid = sysinfo::Pid::from_u32(raw_pid);
+        let mut system = sysinfo::System::new();
+        system.refresh_processes_specifics(
+            sysinfo::ProcessesToUpdate::Some(&[target_pid]),
+            false,
+            sysinfo::ProcessRefreshKind::nothing(),
+        );
+        if let Some(process) = system.process(target_pid)
+            && process_matches_persisted_start_time(
+                process.start_time() as i64,
+                persisted_start_time,
+            )
+        {
+            let _ = process.kill();
+        }
+    })
+    .await?;
+    Ok(())
 }
 
 pub(crate) async fn instance_has_running_process(
@@ -322,18 +354,14 @@ impl ProcessManager {
             })
             .expect("`stderr` is set to `Pipe` so should be available")?;
 
-        let mut process = Process {
-            metadata: ProcessMetadata {
-                uuid: Uuid::new_v4(),
-                start_time: Utc::now(),
-                instance_id: instance_id.to_string(),
-                instance_path: instance_path.to_string(),
-                instance_name: instance_name.to_string(),
-            },
-            child: mc_proc,
-            rpc_server,
+        let metadata = ProcessMetadata {
+            uuid: Uuid::new_v4(),
+            start_time: Utc::now(),
+            instance_id: instance_id.to_string(),
+            instance_path: instance_path.to_string(),
+            instance_name: instance_name.to_string(),
         };
-        let metadata = process.metadata.clone();
+        let mut child = mc_proc;
 
         let stdout_reader = {
             let log_file = log_file.clone();
@@ -371,9 +399,8 @@ impl ProcessManager {
             })
         };
 
-        let persisted_process = child_pid.map(|pid| {
-            (i64::from(pid), process.metadata.start_time.timestamp())
-        });
+        let persisted_process = child_pid
+            .map(|pid| (i64::from(pid), metadata.start_time.timestamp()));
         if let Some((pid, start_time)) = persisted_process {
             let post_exit_command = post_exit_command.as_deref();
             if let Err(error) = sqlx::query!(
@@ -399,12 +426,12 @@ impl ProcessManager {
             .execute(&state.pool)
             .await
             {
-                let _ = process.child.kill().await;
+                let _ = child.kill().await;
                 return Err(error.into());
             }
         }
 
-        let rpc_address = process.rpc_server.address();
+        let rpc_address = rpc_server.address();
         info!(
             %rpc_address,
             log_path = %log_path.display(),
@@ -419,8 +446,7 @@ impl ProcessManager {
             );
             let timeout = tokio::time::sleep(LAUNCH_HANDSHAKE_TIMEOUT);
             tokio::pin!(timeout);
-            let initialization =
-                post_process_init(&process.metadata, &process.rpc_server);
+            let initialization = post_process_init(&metadata, &rpc_server);
             tokio::pin!(initialization);
 
             loop {
@@ -435,7 +461,7 @@ impl ProcessManager {
                     // TODO: it's not good that we're polling here. we should use `child.wait()`,
                     // but that's not cancel-safe (bwrap's isnt cancel safe yet).
                     _ = child_poll.tick() => {
-                        match process.child.try_wait() {
+                        match child.try_wait() {
                             Ok(Some(status)) => {
                                 break Err(crate::ErrorKind::LauncherError(format!(
                                     "Minecraft launcher exited with {status} before initializing; see {}",
@@ -452,11 +478,11 @@ impl ProcessManager {
         if let Err(error) = post_process_result {
             tracing::error!("Failed to launch Minecraft: {error:#}");
             clear_persisted_process(&state.pool, persisted_process).await;
-            let exit_status = match process.child.try_wait() {
+            let exit_status = match child.try_wait() {
                 Ok(Some(status)) => Some(status),
                 _ => {
-                    let _ = process.child.kill().await;
-                    process.child.wait().await.ok()
+                    let _ = child.kill().await;
+                    child.wait().await.ok()
                 }
             };
             let mut readers = [stdout_reader, stderr_reader];
@@ -494,7 +520,13 @@ impl ProcessManager {
         }
         info!(%rpc_address, "Minecraft launcher RPC initialization completed");
 
-        self.processes.insert(process.metadata.uuid, process);
+        self.processes.insert(
+            metadata.uuid,
+            Process {
+                metadata: metadata.clone(),
+                handle: ProcessHandle::Attached { child, rpc_server },
+            },
+        );
 
         tokio::spawn(Process::sequential_process_manager(
             instance_id.to_string(),
@@ -523,7 +555,12 @@ impl ProcessManager {
     }
 
     pub fn get_rpc(&self, id: Uuid) -> Option<RpcServer> {
-        self.processes.get(&id).map(|x| x.rpc_server.clone())
+        self.processes.get(&id).and_then(|x| match &x.handle {
+            ProcessHandle::Attached { rpc_server, .. } => {
+                Some(rpc_server.clone())
+            }
+            ProcessHandle::Detached { .. } => None,
+        })
     }
 
     pub fn get_all(&self) -> Vec<ProcessMetadata> {
@@ -538,35 +575,258 @@ impl ProcessManager {
         id: Uuid,
     ) -> crate::Result<Option<Option<SandboxExitStatus>>> {
         if let Some(mut process) = self.processes.get_mut(&id) {
-            Ok(Some(process.child.try_wait().map_err(|error| {
-                anyhow::Error::from_boxed(error.into())
-            })?))
+            match &mut process.handle {
+                ProcessHandle::Attached { child, .. } => {
+                    Ok(Some(child.try_wait().map_err(|error| {
+                        anyhow::Error::from_boxed(error.into())
+                    })?))
+                }
+                ProcessHandle::Detached { .. } => Ok(Some(None)),
+            }
         } else {
             Ok(None)
         }
     }
 
     pub async fn wait_for(&self, id: Uuid) -> crate::Result<()> {
-        if let Some(mut process) = self.processes.get_mut(&id) {
-            process
-                .child
-                .wait()
-                .await
-                .map_err(|error| anyhow::Error::from_boxed(error.into()))?;
+        let detached = {
+            if let Some(mut process) = self.processes.get_mut(&id) {
+                match &mut process.handle {
+                    ProcessHandle::Attached { child, .. } => {
+                        child.wait().await.map_err(|error| {
+                            anyhow::Error::from_boxed(error.into())
+                        })?;
+                        return Ok(());
+                    }
+                    ProcessHandle::Detached {
+                        pid,
+                        persisted_start_time,
+                    } => Some((*pid, *persisted_start_time)),
+                }
+            } else {
+                None
+            }
+        };
+
+        if let Some((pid, persisted_start_time)) = detached {
+            loop {
+                let running = running_process_start_times(vec![pid]).await?;
+                let alive = running.get(&pid).is_some_and(|started_at| {
+                    process_matches_persisted_start_time(
+                        *started_at,
+                        persisted_start_time,
+                    )
+                });
+                if !alive {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_secs(1)).await;
+            }
         }
         Ok(())
     }
 
     pub async fn kill(&self, id: Uuid) -> crate::Result<()> {
-        if let Some(mut process) = self.processes.get_mut(&id) {
-            process
-                .child
-                .kill()
-                .await
-                .map_err(|error| anyhow::Error::from_boxed(error.into()))?;
+        let detached = {
+            if let Some(mut process) = self.processes.get_mut(&id) {
+                match &mut process.handle {
+                    ProcessHandle::Attached { child, .. } => {
+                        child.kill().await.map_err(|error| {
+                            anyhow::Error::from_boxed(error.into())
+                        })?;
+                        return Ok(());
+                    }
+                    ProcessHandle::Detached {
+                        pid,
+                        persisted_start_time,
+                    } => Some((*pid, *persisted_start_time)),
+                }
+            } else {
+                None
+            }
+        };
+
+        if let Some((pid, persisted_start_time)) = detached {
+            kill_persisted_pid(pid, persisted_start_time).await?;
         }
 
         Ok(())
+    }
+
+    #[cfg(test)]
+    fn insert_detached_for_test(
+        &self,
+        metadata: ProcessMetadata,
+        pid: i64,
+        persisted_start_time: i64,
+    ) {
+        self.processes.insert(
+            metadata.uuid,
+            Process {
+                metadata,
+                handle: ProcessHandle::Detached {
+                    pid,
+                    persisted_start_time,
+                },
+            },
+        );
+    }
+
+    pub(crate) async fn restore_persisted_processes(
+        &self,
+        state: Arc<crate::State>,
+    ) -> crate::Result<usize> {
+        let rows = sqlx::query(
+            "SELECT pid, start_time, instance_id FROM processes ORDER BY start_time ASC",
+        )
+        .fetch_all(&state.pool)
+        .await?;
+
+        if rows.is_empty() {
+            return Ok(0);
+        }
+
+        let mut persisted_rows = Vec::with_capacity(rows.len());
+        let mut pids = Vec::with_capacity(rows.len());
+        for row in rows {
+            let pid: i64 = row.try_get("pid")?;
+            let start_time: i64 = row.try_get("start_time")?;
+            let instance_id: String = row.try_get("instance_id")?;
+            pids.push(pid);
+            persisted_rows.push((pid, start_time, instance_id));
+        }
+
+        let start_times = running_process_start_times(pids).await?;
+        let mut restored_count = 0usize;
+
+        for (pid, persisted_start_time, instance_id) in persisted_rows {
+            let alive = start_times.get(&pid).is_some_and(|started_at| {
+                process_matches_persisted_start_time(
+                    *started_at,
+                    persisted_start_time,
+                )
+            });
+
+            if !alive {
+                clear_persisted_process(
+                    &state.pool,
+                    Some((pid, persisted_start_time)),
+                )
+                .await;
+                continue;
+            }
+
+            let already_tracked = self.processes.iter().any(|entry| {
+                entry.value().metadata.instance_id == instance_id
+                    || matches!(
+                        &entry.value().handle,
+                        ProcessHandle::Detached {
+                            pid: existing_pid,
+                            persisted_start_time: existing_start,
+                        } if *existing_pid == pid && *existing_start == persisted_start_time
+                    )
+            });
+            if already_tracked {
+                continue;
+            }
+
+            let Some(instance) =
+                crate::state::instances::adapters::sqlite::instance_rows::get_instance_by_id(
+                    &instance_id,
+                    &state.pool,
+                )
+                .await?
+            else {
+                clear_persisted_process(
+                    &state.pool,
+                    Some((pid, persisted_start_time)),
+                )
+                .await;
+                continue;
+            };
+
+            let uuid = Uuid::new_v4();
+            let started_at = DateTime::from_timestamp(persisted_start_time, 0)
+                .unwrap_or_else(Utc::now);
+            let metadata = ProcessMetadata {
+                uuid,
+                instance_id: instance_id.clone(),
+                instance_path: instance.path,
+                instance_name: instance.name,
+                start_time: started_at,
+            };
+
+            self.processes.insert(
+                uuid,
+                Process {
+                    metadata,
+                    handle: ProcessHandle::Detached {
+                        pid,
+                        persisted_start_time,
+                    },
+                },
+            );
+            restored_count += 1;
+
+            let _ = emit_process(
+                &instance_id,
+                uuid,
+                ProcessPayloadType::Launched,
+                "Reattached running instance",
+            )
+            .await;
+
+            let monitor_state = Arc::clone(&state);
+            let monitor_instance_id = instance_id;
+            tokio::spawn(async move {
+                let mut interval =
+                    tokio::time::interval(Duration::from_secs(3));
+                interval.set_missed_tick_behavior(
+                    tokio::time::MissedTickBehavior::Skip,
+                );
+                loop {
+                    interval.tick().await;
+                    let Ok(running) =
+                        running_process_start_times(vec![pid]).await
+                    else {
+                        continue;
+                    };
+                    let still_alive = running.get(&pid).is_some_and(|s| {
+                        process_matches_persisted_start_time(
+                            *s,
+                            persisted_start_time,
+                        )
+                    });
+                    if !still_alive {
+                        monitor_state.process_manager.remove(uuid);
+                        clear_persisted_process(
+                            &monitor_state.pool,
+                            Some((pid, persisted_start_time)),
+                        )
+                        .await;
+                        let _ = emit_process(
+                            &monitor_instance_id,
+                            uuid,
+                            ProcessPayloadType::Finished,
+                            "Exited process",
+                        )
+                        .await;
+                        let _ = monitor_state
+                            .presence
+                            .discord_rpc
+                            .clear_to_default(
+                                true,
+                                &monitor_state.pool,
+                                &monitor_state.process_manager,
+                            )
+                            .await;
+                        break;
+                    }
+                }
+            });
+        }
+
+        Ok(restored_count)
     }
 
     fn remove(&self, id: Uuid) {
@@ -584,10 +844,21 @@ pub struct ProcessMetadata {
 }
 
 #[derive(Debug)]
+enum ProcessHandle {
+    Attached {
+        child: SandboxChild,
+        rpc_server: RpcServer,
+    },
+    Detached {
+        pid: i64,
+        persisted_start_time: i64,
+    },
+}
+
+#[derive(Debug)]
 struct Process {
     metadata: ProcessMetadata,
-    child: SandboxChild,
-    rpc_server: RpcServer,
+    handle: ProcessHandle,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize, Clone)]
@@ -1227,5 +1498,29 @@ mod tests {
         let now = chrono::Utc::now().timestamp();
         assert!(started_at > 0 && started_at <= now);
         assert_eq!(start_times.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn detached_process_metadata_and_removal() {
+        let manager = super::ProcessManager::new();
+        let uuid = uuid::Uuid::new_v4();
+        let metadata = super::ProcessMetadata {
+            uuid,
+            instance_id: "inst-detached".to_string(),
+            instance_path: "DetachedPack".to_string(),
+            instance_name: "Detached Pack".to_string(),
+            start_time: chrono::Utc::now(),
+        };
+        manager.insert_detached_for_test(metadata, 12345, 1_700_000_000);
+
+        let all = manager.get_all();
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0].instance_id, "inst-detached");
+        assert!(manager.get(uuid).is_some());
+        assert!(manager.get_rpc(uuid).is_none());
+
+        manager.remove(uuid);
+        assert!(manager.get(uuid).is_none());
+        assert!(manager.get_all().is_empty());
     }
 }

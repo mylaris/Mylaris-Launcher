@@ -221,6 +221,16 @@ impl State {
             )
             .await;
 
+            if let Err(error) = state
+                .process_manager
+                .restore_persisted_processes(Arc::clone(state))
+                .await
+            {
+                tracing::error!(
+                    "Failed to restore persisted Minecraft processes: {error}"
+                );
+            }
+
             if let Err(error) =
                 crate::api::instance::monitor_persisted_processes().await
             {
