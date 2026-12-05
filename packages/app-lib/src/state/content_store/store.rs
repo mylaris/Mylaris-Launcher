@@ -62,7 +62,9 @@ impl ContentStore {
         fs::create_dir_all(dirs.instances_dir()).await?;
         let settings_root = fs::canonicalize(&dirs.settings_dir).await?;
         let content_root = fs::canonicalize(&dirs.config_dir).await?;
-        let content_process_lock = if settings_root != content_root {
+        let content_process_lock = if settings_root != content_root
+            && !dirs.is_external_shared_dir()
+        {
             Some(Self::lock_process(&content_root).await?)
         } else {
             None

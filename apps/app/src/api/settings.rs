@@ -15,6 +15,9 @@ pub fn init<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
             detect_original_launcher,
             link_original_launcher,
             unlink_original_launcher,
+            get_original_instance_sync_status,
+            sync_original_launcher_instances,
+            set_original_instance_sync_options,
             get_modrinth_update_sync_status,
             start_modrinth_update_sync,
             set_modrinth_auto_sync,
@@ -54,6 +57,38 @@ pub async fn link_original_launcher(
 #[tauri::command]
 pub async fn unlink_original_launcher() -> Result<()> {
     Ok(theseus::original_launcher::unlink_original_launcher().await?)
+}
+
+#[tauri::command]
+pub async fn get_original_instance_sync_status()
+-> Result<theseus::original_launcher::OriginalInstanceSyncStatus> {
+    Ok(theseus::original_launcher::get_original_instance_sync_status().await?)
+}
+
+#[tauri::command]
+pub async fn sync_original_launcher_instances(
+    force: Option<bool>,
+) -> Result<theseus::original_launcher::OriginalInstancesLiveSyncResult> {
+    Ok(
+        theseus::original_launcher::sync_original_launcher_instances(
+            force.unwrap_or(true),
+        )
+        .await?,
+    )
+}
+
+#[tauri::command]
+pub async fn set_original_instance_sync_options(
+    auto_sync_enabled: bool,
+    mirror_deletions: bool,
+) -> Result<theseus::original_launcher::OriginalInstanceSyncStatus> {
+    Ok(
+        theseus::original_launcher::set_original_instance_sync_options(
+            auto_sync_enabled,
+            mirror_deletions,
+        )
+        .await?,
+    )
 }
 
 #[tauri::command]

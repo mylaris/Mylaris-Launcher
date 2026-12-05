@@ -206,6 +206,13 @@ impl State {
         });
 
         tokio::task::spawn(async move {
+            crate::api::original_launcher::sync_from_linked_original_on_startup(
+                state,
+            )
+            .await;
+            crate::api::original_launcher::spawn_original_launcher_sync_watcher(
+                Arc::clone(state),
+            );
             crate::api::instance::start_game_locale_indexer(Arc::clone(state));
             instances::watcher::watch_instances_init(
                 &state.file_watcher,

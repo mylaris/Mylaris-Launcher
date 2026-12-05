@@ -15,13 +15,18 @@ import { injectMinecraftAccounts } from '@/features/minecraft-accounts/context'
 import { appSettingsKeys } from '@/helpers/settings'
 import { restartApp } from '@/helpers/utils.js'
 import i18n from '@/i18n.config'
-import { pickDirectory } from '@/platform/dialogs'
+import { instanceKeys } from '@/pages/instance/query-options'
 import {
 	detectOriginalLauncher,
+	getOriginalInstanceSyncStatus,
 	linkOriginalLauncher,
+	type OriginalInstanceSyncStatus,
 	type OriginalLauncherInfo,
+	setOriginalInstanceSyncOptions,
+	syncOriginalLauncherInstances,
 	unlinkOriginalLauncher,
 } from '@/platform/app-lib/settings/commands'
+import { pickDirectory } from '@/platform/dialogs'
 
 const { addNotification, handleError } = injectNotificationManager()
 const queryClient = useQueryClient()
@@ -36,11 +41,15 @@ try {
 const isRu = computed(() => /^(ru|uk|be|kk)/i.test(i18n.global.locale.value))
 
 const info = ref<OriginalLauncherInfo | null>(null)
+const syncStatus = ref<OriginalInstanceSyncStatus | null>(null)
 const customPath = ref<string | null>(null)
 const loading = ref(false)
 const syncing = ref(false)
+const savingOptions = ref(false)
 const linkInstances = ref(true)
 const importAccounts = ref(true)
+const autoSyncEnabled = ref(true)
+const mirrorDeletions = ref(true)
 const pendingRestart = ref(false)
 
 const t = computed(() =>
@@ -48,7 +57,7 @@ const t = computed(() =>
 		? {
 				title: 'Оригинальный Modrinth App',
 				description:
-					'Подключите папку оригинального Modrinth App без копирования файлов, чтобы запускать все ваши сборки и перенести аккаунты со скинами.',
+					'Подключите папку оригинального Modrinth App без копирования файлов, чтобы запускать все ваши сборки, автоматически получать новые и обновленные сборки из оригинала и перенести аккаунты со скинами.',
 				notDetected:
 					'Папка оригинального Modrinth App не найдена автоматически. Выберите папку вручную, если она расположена в другом месте.',
 				chooseFolder: 'Выбрать папку',
@@ -62,19 +71,29 @@ const t = computed(() =>
 				modrinthAccountsLabel: 'Аккаунты Modrinth',
 				noAccountsFound: 'нет сохраненных аккаунтов',
 				lockedWarning:
-					'Похоже, оригинальный Modrinth App сейчас запущен. Аккаунты можно импортировать сразу, но перед перезапуском с общей папкой сборок закройте оригинальный лаунчер.',
+					'Оригинальный Modrinth App сейчас запущен. Живая синхронизация сборок и импорт аккаунтов работают даже во время его работы, но при первом переключении папки рекомендуется сначала закрыть оригинальный лаунчер.',
 				noDbWarning:
 					'В выбранной папке нет файла базы данных app.db. Укажите корневую папку данных ModrinthApp (например, AppData\\Roaming\\ModrinthApp).',
 				linkInstancesOption: 'Использовать сборки из этой папки без копирования файлов',
 				importAccountsOption: 'Импортировать аккаунты Minecraft, токены, Modrinth-сессии и скины',
+				autoSyncOption: 'Автоматически синхронизировать сборки при запуске и в фоне',
+				mirrorDeletionsOption:
+					'Удалять в Mylaris сборки, удаленные в оригинальном Modrinth App (не затрагивает сборки Mylaris и CurseForge)',
 				connectButton: 'Подключить и синхронизировать',
-				resyncButton: 'Синхронизировать заново',
+				resyncButton: 'Синхронизировать сейчас',
 				unlinkButton: 'Отключить папку',
 				restartRequiredTitle: 'Для применения папки сборок нужен перезапуск',
 				restartRequiredBody:
 					'Настройки пути обновлены без перемещения файлов оригинального лаунчера. Перезапустите Mylaris Launcher, чтобы открыть список сборок.',
 				restartNow: 'Перезапустить сейчас',
 				syncDoneTitle: 'Синхронизация завершена',
+				syncUpToDateText: 'Все сборки уже синхронизированы.',
+				syncOptionsUpdatedTitle: 'Настройки синхронизации обновлены',
+				syncStatusHeader: 'Живая синхронизация сборок',
+				trackedLabel: 'Отслеживается сборок',
+				lastSyncLabel: 'Последняя синхронизация',
+				lastDiffLabel: 'Последний обмен',
+				neverSynced: 'еще не выполнялась',
 				unlinkDoneTitle: 'Папка отключена',
 				unlinkDoneText:
 					'Mylaris Launcher вернется к своей стандартной папке после перезапуска. Файлы Modrinth App остались нетронутыми.',
@@ -82,7 +101,7 @@ const t = computed(() =>
 		: {
 				title: 'Original Modrinth App',
 				description:
-					'Link your original Modrinth App directory without copying files to use all existing instances and import accounts and skins.',
+					'Link your original Modrinth App directory without copying files to run existing instances, automatically sync new or updated instances, and import accounts and skins.',
 				notDetected:
 					'Original Modrinth App directory was not detected automatically. Choose its folder manually if stored elsewhere.',
 				chooseFolder: 'Choose folder',
@@ -96,19 +115,29 @@ const t = computed(() =>
 				modrinthAccountsLabel: 'Modrinth accounts',
 				noAccountsFound: 'none saved',
 				lockedWarning:
-					'Original Modrinth App appears to be running right now. You can import accounts immediately, but close the original launcher before restarting with the shared instances folder.',
+					'Original Modrinth App is currently running. Live instance sync and account import work side-by-side, though closing it once before the very first folder switch is recommended.',
 				noDbWarning:
 					'Selected folder does not contain an app.db database. Choose the root ModrinthApp data folder (e.g. AppData\\Roaming\\ModrinthApp).',
 				linkInstancesOption: 'Use instances from this folder directly without copying files',
 				importAccountsOption: 'Import Minecraft accounts, Modrinth sessions, and skins',
+				autoSyncOption: 'Automatically sync instances on startup and in the background',
+				mirrorDeletionsOption:
+					'Remove instances deleted in original Modrinth App (keeps Mylaris and CurseForge instances)',
 				connectButton: 'Connect & Sync',
-				resyncButton: 'Re-sync now',
+				resyncButton: 'Sync now',
 				unlinkButton: 'Unlink folder',
 				restartRequiredTitle: 'Restart required to load linked instances',
 				restartRequiredBody:
 					'Directory settings were updated without moving or modifying original Modrinth App files. Restart Mylaris Launcher to load the instances.',
 				restartNow: 'Restart now',
 				syncDoneTitle: 'Sync complete',
+				syncUpToDateText: 'All instances are already up to date.',
+				syncOptionsUpdatedTitle: 'Sync settings updated',
+				syncStatusHeader: 'Live instance sync',
+				trackedLabel: 'Tracked instances',
+				lastSyncLabel: 'Last sync',
+				lastDiffLabel: 'Last changes',
+				neverSynced: 'not yet run',
 				unlinkDoneTitle: 'Folder unlinked',
 				unlinkDoneText:
 					'Mylaris Launcher will use its own default directory after restart. Modrinth App files were left untouched.',
@@ -126,16 +155,47 @@ const previewInstancesText = computed(() => {
 const canSync = computed(
 	() =>
 		Boolean(info.value?.exists && info.value?.has_db) &&
-		(linkInstances.value || importAccounts.value) &&
+		(info.value?.is_currently_linked || linkInstances.value || importAccounts.value) &&
 		!syncing.value &&
 		!loading.value,
 )
+
+const formattedLastSync = computed(() => {
+	const raw = syncStatus.value?.last_sync_at
+	if (!raw) return t.value.neverSynced
+	const d = new Date(raw)
+	return Number.isNaN(d.getTime()) ? raw : d.toLocaleString()
+})
+
+const formattedLastDiff = computed(() => {
+	if (!syncStatus.value) return ''
+	const added = syncStatus.value.last_added
+	const updated = syncStatus.value.last_updated
+	const removed = syncStatus.value.last_removed
+	return isRu.value
+		? `+${added} добавлено / ${updated} обновлено / -${removed} удалено`
+		: `+${added} added / ${updated} updated / -${removed} removed`
+})
+
+async function refreshSyncStatus() {
+	try {
+		const status = await getOriginalInstanceSyncStatus()
+		syncStatus.value = status
+		autoSyncEnabled.value = status.auto_sync_enabled
+		mirrorDeletions.value = status.mirror_deletions
+	} catch {
+		// Best-effort status fetch.
+	}
+}
 
 async function refreshDetection(pathOverride?: string | null) {
 	loading.value = true
 	try {
 		const target = pathOverride !== undefined ? pathOverride : customPath.value
-		const detected = await detectOriginalLauncher(target)
+		const [detected] = await Promise.all([
+			detectOriginalLauncher(target),
+			refreshSyncStatus(),
+		])
 		info.value = detected
 		if (detected?.path) {
 			customPath.value = detected.path
@@ -159,45 +219,84 @@ async function chooseFolder() {
 	}
 }
 
+async function updateSyncOptions(nextAuto: boolean, nextMirror: boolean) {
+	if (savingOptions.value) return
+	savingOptions.value = true
+	autoSyncEnabled.value = nextAuto
+	mirrorDeletions.value = nextMirror
+	try {
+		const status = await setOriginalInstanceSyncOptions(nextAuto, nextMirror)
+		syncStatus.value = status
+		autoSyncEnabled.value = status.auto_sync_enabled
+		mirrorDeletions.value = status.mirror_deletions
+		await queryClient.invalidateQueries({ queryKey: instanceKeys.all })
+	} catch (error) {
+		handleError(error)
+		await refreshSyncStatus()
+	} finally {
+		savingOptions.value = false
+	}
+}
+
 async function runSync() {
 	if (!info.value?.path || !canSync.value) return
 	syncing.value = true
 	try {
-		const res = await linkOriginalLauncher(
-			info.value.path,
-			linkInstances.value,
-			importAccounts.value,
-		)
-		if (importAccounts.value) {
-			await minecraftAccounts?.value?.refreshValues()
-		}
-		await queryClient.invalidateQueries({ queryKey: appSettingsKeys.all })
-		await queryClient.invalidateQueries({ queryKey: ['content-store'] })
-		await refreshDetection(info.value.path)
-
-		if (res.requires_restart) {
-			pendingRestart.value = true
-		}
-
 		const parts: string[] = []
-		if (linkInstances.value) {
+		if (info.value.is_currently_linked) {
+			const liveRes = await syncOriginalLauncherInstances(true)
 			parts.push(
 				isRu.value
-					? `сборок: ${res.instances_synced}`
-					: `instances: ${res.instances_synced}`,
+					? `добавлено: ${liveRes.added}, обновлено: ${liveRes.updated}, удалено: ${liveRes.removed}`
+					: `added: ${liveRes.added}, updated: ${liveRes.updated}, removed: ${liveRes.removed}`,
 			)
-		}
-		if (importAccounts.value) {
-			parts.push(
-				isRu.value
-					? `аккаунтов MC: ${res.minecraft_accounts_imported}, скинов: ${res.skins_imported}`
-					: `MC accounts: ${res.minecraft_accounts_imported}, skins: ${res.skins_imported}`,
+			if (importAccounts.value) {
+				const accRes = await linkOriginalLauncher(info.value.path, false, true)
+				await minecraftAccounts?.value?.refreshValues()
+				parts.push(
+					isRu.value
+						? `аккаунтов MC: ${accRes.minecraft_accounts_imported}, скинов: ${accRes.skins_imported}`
+						: `MC accounts: ${accRes.minecraft_accounts_imported}, skins: ${accRes.skins_imported}`,
+				)
+			}
+		} else {
+			const res = await linkOriginalLauncher(
+				info.value.path,
+				linkInstances.value,
+				importAccounts.value,
 			)
+			if (importAccounts.value) {
+				await minecraftAccounts?.value?.refreshValues()
+			}
+			if (res.requires_restart) {
+				pendingRestart.value = true
+			}
+			if (linkInstances.value) {
+				parts.push(
+					isRu.value
+						? `сборок: ${res.instances_synced}`
+						: `instances: ${res.instances_synced}`,
+				)
+			}
+			if (importAccounts.value) {
+				parts.push(
+					isRu.value
+						? `аккаунтов MC: ${res.minecraft_accounts_imported}, скинов: ${res.skins_imported}`
+						: `MC accounts: ${res.minecraft_accounts_imported}, skins: ${res.skins_imported}`,
+				)
+			}
 		}
+
+		await Promise.all([
+			queryClient.invalidateQueries({ queryKey: instanceKeys.all }),
+			queryClient.invalidateQueries({ queryKey: appSettingsKeys.all }),
+			queryClient.invalidateQueries({ queryKey: ['content-store'] }),
+			refreshDetection(info.value.path),
+		])
 
 		addNotification({
 			title: t.value.syncDoneTitle,
-			text: parts.join(' | '),
+			text: parts.length > 0 ? parts.join(' | ') : t.value.syncUpToDateText,
 			type: 'success',
 		})
 	} catch (error) {
@@ -212,8 +311,10 @@ async function runUnlink() {
 	syncing.value = true
 	try {
 		await unlinkOriginalLauncher()
-		await queryClient.invalidateQueries({ queryKey: appSettingsKeys.all })
-		await refreshDetection(customPath.value)
+		await Promise.all([
+			queryClient.invalidateQueries({ queryKey: appSettingsKeys.all }),
+			refreshDetection(customPath.value),
+		])
 		pendingRestart.value = true
 		addNotification({
 			title: t.value.unlinkDoneTitle,
@@ -296,15 +397,51 @@ onMounted(() => {
 					</div>
 				</div>
 
+				<div
+					v-if="info.is_currently_linked && syncStatus"
+					class="flex flex-col gap-1 rounded-xl bg-surface-2 px-3 py-2 text-xs text-secondary"
+				>
+					<span class="font-semibold text-primary">{{ t.syncStatusHeader }}</span>
+					<div class="flex flex-wrap gap-x-4 gap-y-1">
+						<span>{{ t.trackedLabel }}: {{ syncStatus.tracked_instances_count }}</span>
+						<span>{{ t.lastSyncLabel }}: {{ formattedLastSync }}</span>
+						<span v-if="syncStatus.last_sync_at">
+							{{ t.lastDiffLabel }}: {{ formattedLastDiff }}
+						</span>
+					</div>
+				</div>
+
 				<Admonition
-					v-if="info.is_locked_by_other_process"
+					v-if="syncStatus?.last_error"
+					type="warning"
+					:body="syncStatus.last_error"
+				/>
+
+				<Admonition
+					v-if="info.is_locked_by_other_process && !info.is_currently_linked"
 					type="warning"
 					:body="t.lockedWarning"
 				/>
 
 				<div v-if="info.has_db" class="flex flex-col gap-2">
-					<Checkbox v-model="linkInstances" :label="t.linkInstancesOption" />
+					<Checkbox
+						v-if="!info.is_currently_linked"
+						v-model="linkInstances"
+						:label="t.linkInstancesOption"
+					/>
 					<Checkbox v-model="importAccounts" :label="t.importAccountsOption" />
+					<Checkbox
+						:model-value="autoSyncEnabled"
+						:disabled="savingOptions"
+						:label="t.autoSyncOption"
+						@update:model-value="(val: boolean) => updateSyncOptions(val, mirrorDeletions)"
+					/>
+					<Checkbox
+						:model-value="mirrorDeletions"
+						:disabled="savingOptions"
+						:label="t.mirrorDeletionsOption"
+						@update:model-value="(val: boolean) => updateSyncOptions(autoSyncEnabled, val)"
+					/>
 				</div>
 			</div>
 
@@ -326,7 +463,8 @@ onMounted(() => {
 
 			<div class="flex flex-wrap gap-2">
 				<Button v-if="info?.has_db" type="colored" color="brand" :disabled="!canSync" @click="runSync">
-					<LinkIcon aria-hidden="true" />
+					<RefreshCwIcon v-if="info.is_currently_linked" :class="syncing ? 'animate-spin' : ''" aria-hidden="true" />
+					<LinkIcon v-else aria-hidden="true" />
 					{{ info.is_currently_linked ? t.resyncButton : t.connectButton }}
 				</Button>
 				<Button

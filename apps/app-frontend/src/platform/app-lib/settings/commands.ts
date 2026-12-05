@@ -17,10 +17,36 @@ export interface OriginalLauncherInfo {
 export interface OriginalLauncherSyncResult {
 	linked_directory: string | null
 	instances_synced: number
+	instances_added?: number
+	instances_updated?: number
+	instances_removed?: number
 	minecraft_accounts_imported: number
 	modrinth_accounts_imported: number
 	skins_imported: number
 	requires_restart: boolean
+}
+
+export interface OriginalInstanceSyncStatus {
+	linked: boolean
+	source_dir: string | null
+	auto_sync_enabled: boolean
+	mirror_deletions: boolean
+	tracked_instances_count: number
+	last_sync_at: string | null
+	last_added: number
+	last_updated: number
+	last_removed: number
+	last_error: string | null
+}
+
+export interface OriginalInstancesLiveSyncResult {
+	source_dir: string
+	added: number
+	updated: number
+	removed: number
+	skipped: number
+	unchanged: boolean
+	synced_at: string
 }
 
 export function getDefaultAppDirectory(): Promise<string> {
@@ -49,6 +75,28 @@ export function linkOriginalLauncher(
 
 export function unlinkOriginalLauncher(): Promise<void> {
 	return invoke('plugin:settings|unlink_original_launcher')
+}
+
+export function getOriginalInstanceSyncStatus(): Promise<OriginalInstanceSyncStatus> {
+	return invoke('plugin:settings|get_original_instance_sync_status')
+}
+
+export function syncOriginalLauncherInstances(
+	force = true,
+): Promise<OriginalInstancesLiveSyncResult> {
+	return invoke('plugin:settings|sync_original_launcher_instances', {
+		force,
+	})
+}
+
+export function setOriginalInstanceSyncOptions(
+	autoSyncEnabled: boolean,
+	mirrorDeletions: boolean,
+): Promise<OriginalInstanceSyncStatus> {
+	return invoke('plugin:settings|set_original_instance_sync_options', {
+		autoSyncEnabled,
+		mirrorDeletions,
+	})
 }
 
 export interface ModrinthSyncStatus {

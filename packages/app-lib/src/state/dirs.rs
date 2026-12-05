@@ -82,7 +82,11 @@ impl DirectoryInfo {
     }
 
     pub fn store_staging_dir(&self) -> PathBuf {
-        self.store_dir().join("staging")
+        if self.is_external_shared_dir() {
+            self.store_dir().join("staging-mylaris")
+        } else {
+            self.store_dir().join("staging")
+        }
     }
 
     /// Get the Minecraft instance metadata directory
@@ -283,6 +287,16 @@ impl DirectoryInfo {
                 })
                 .transpose()?;
         let settings_root = fs::canonicalize(&initial).await?;
+        let previous_is_external = previous.as_ref().is_some_and(|prev| {
+            previous_root
+                .as_ref()
+                .is_some_and(|root| root != &settings_root)
+                && prev.join("app.db").exists()
+        });
+        let destination_is_external = destination_root != settings_root
+            && destination.join("app.db").exists();
+        let skip_physical_move = previous_is_external || destination_is_external;
+
         let mut locked_roots =
             std::collections::HashSet::from([settings_root.clone()]);
         let mut move_locks = Vec::new();
@@ -296,22 +310,15 @@ impl DirectoryInfo {
             .chain(pending_roots)
         {
             let root = fs::canonicalize(root).await?;
-            if locked_roots.insert(root.clone()) {
+            let is_external =
+                root != settings_root && root.join("app.db").exists();
+            if !is_external && locked_roots.insert(root.clone()) {
                 move_locks.push(
                     super::content_store::ContentStore::lock_process(&root)
                         .await?,
                 );
             }
         }
-        let previous_is_external = previous.as_ref().is_some_and(|prev| {
-            previous_root
-                .as_ref()
-                .is_some_and(|root| root != &settings_root)
-                && prev.join("app.db").exists()
-        });
-        let destination_is_external = destination_root != settings_root
-            && destination.join("app.db").exists();
-        let skip_physical_move = previous_is_external || destination_is_external;
 
         if let Some(previous) = &previous
             && moving
