@@ -1478,13 +1478,17 @@ async function installModProject(mod: CfMod, specificFileId?: number) {
 
 	try {
 		if (mod.classId === CF_CLASS_MODPACKS || currentType.value === 'modpack') {
-			const res = await cfInstallModpack(
-				mod.id,
-				targetFileId,
-				customInstanceName.value.trim() || mod.name,
-			)
-			const extra = formatInstallExtra(res.installedDependencies, res.mirroredFromModrinth)
+			const targetPackName = customInstanceName.value.trim() || mod.name
 			detailModalRef.value?.hide()
+			addNotification({
+				title: isRu.value ? 'Установка сборки запущена' : 'Modpack installation started',
+				text: isRu.value
+					? `Загружаем "${targetPackName}". Прогресс отображается в менеджере загрузок и библиотеке.`
+					: `Installing "${targetPackName}". Progress is visible in Download Manager and Library.`,
+				type: 'info',
+			})
+			const res = await cfInstallModpack(mod.id, targetFileId, targetPackName)
+			const extra = formatInstallExtra(res.installedDependencies, res.mirroredFromModrinth)
 			await refreshInstancesList(res.instanceId)
 
 			if (res.blockedFiles.length > 0) {
@@ -1500,7 +1504,9 @@ async function installModProject(mod: CfMod, specificFileId?: number) {
 						: `Created "${res.instanceName}" with ${res.installedFiles} file(s)${extra}.`,
 					type: 'success',
 				})
-				await router.push(`/instance/${encodeURIComponent(res.instanceId)}`)
+				if (router.currentRoute.value.path.startsWith('/curseforge')) {
+					await router.push(`/instance/${encodeURIComponent(res.instanceId)}`)
+				}
 			}
 			return
 		}

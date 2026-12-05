@@ -5,6 +5,7 @@ import {
 	useFormatBytes,
 	useVIntl,
 } from '@modrinth/ui'
+import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { convertFileSrc } from '@tauri-apps/api/core'
 import { computed, onMounted, onScopeDispose, ref, watch } from 'vue'
 
@@ -21,6 +22,7 @@ import {
 	type InstallJobSnapshot,
 } from '@/helpers/install'
 import { get_many as getInstances } from '@/helpers/instance'
+import i18n from '@/i18n.config'
 import {
 	getInstallJobSupportDetails,
 	getInstallJobSupportPasteUrl,
@@ -29,6 +31,13 @@ import {
 import { openExternalUrl } from '@/platform/external-links'
 import { injectAppEvents } from '@/providers/app-events'
 import { useCopyAsPaste } from '@/shared/composables/use-copy-as-paste'
+
+import {
+	applyCurseForgeInstallProgress,
+	curseForgeInstalls,
+	type CfInstallProgressEvent,
+	type CurseForgeInstallTask,
+} from './curseforge-installs'
 
 import { debugInfoExports, type DebugInfoExportTask } from './debug-info-export'
 import { createDownloadTransferTracker } from './download-transfer'
@@ -47,7 +56,7 @@ import { useInstallJobDisplay } from './use-install-job-display'
 
 export interface DownloadManagerJob {
 	id: string
-	kind?: 'external-file' | 'debug-export' | 'shared-instance-publish'
+	kind?: 'external-file' | 'debug-export' | 'shared-instance-publish' | 'curseforge-install'
 	serverId?: string
 	createdAt?: string
 	instanceId: string | null
@@ -196,8 +205,12 @@ export function useDownloadManager() {
 	const publishRows = computed(() =>
 		[...sharedInstancePublishes.value.values()].map(buildPublishRow),
 	)
+	const curseForgeInstallRows = computed(() =>
+		[...curseForgeInstalls.value.values()].map(buildCurseForgeInstallRow),
+	)
 	const allRows = computed(() => [
 		...rows.value,
+		...curseForgeInstallRows.value,
 		...fileRows.value,
 		...debugExportRows.value,
 		...publishRows.value,
@@ -388,6 +401,60 @@ export function useDownloadManager() {
 		}
 	}
 
+	function buildCurseForgeInstallRow(task: CurseForgeInstallTask): DownloadManagerJob {
+		const isRu = /^(ru|uk|be|kk)/i.test(i18n.global.locale.value)
+		const stageLabelsRu: Record<string, string> = {
+			downloading_pack: 'Загрузка архива сборки...',
+			creating_instance: 'Создание сборки...',
+			resolving_files: 'Подготовка списка модов...',
+			downloading_mods: 'Загрузка модов...',
+			extracting_overrides: 'Распаковка файлов сборки...',
+			finalizing: 'Завершение установки...',
+			succeeded: 'Установлено',
+			failed: 'Ошибка установки',
+		}
+		const stageLabelsEn: Record<string, string> = {
+			downloading_pack: 'Downloading modpack archive...',
+			creating_instance: 'Creating instance...',
+			resolving_files: 'Resolving modpack files...',
+			downloading_mods: 'Downloading mods...',
+			extracting_overrides: 'Extracting modpack overrides...',
+			finalizing: 'Finalizing installation...',
+			succeeded: 'Installed',
+			failed: 'Installation failed',
+		}
+		const stageMap = isRu ? stageLabelsRu : stageLabelsEn
+		const progress =
+			task.status === 'succeeded' ? 1 : Math.max(0, Math.min(0.99, task.progress))
+
+		return {
+			id: task.id,
+			kind: 'curseforge-install',
+			createdAt: task.createdAt,
+			instanceId: task.instanceId,
+			status: task.status,
+			paused: false,
+			canceling: false,
+			canPause: false,
+			canCancel: false,
+			title: task.title,
+			iconUrl: getIconUrl(task.iconUrl),
+			text: task.error ?? stageMap[task.stage] ?? stageMap.downloading_mods,
+			taskType: isRu ? 'Установка CurseForge' : 'CurseForge install',
+			finishedAt: task.finishedAt,
+			progress,
+			overallProgress: task.status === 'succeeded' ? 1 : progress,
+			progressLabel:
+				task.status === 'running' && task.total > 0 ? `${task.current} / ${task.total}` : '',
+			waiting: task.status === 'running' && task.total === 0 && task.progress <= 0.05,
+			eta: '',
+			canRetry: false,
+			canCopyDetails: !!task.error,
+			copied: copiedJobs.value.has(task.id),
+			busy: busyJobs.value.has(task.id),
+		}
+	}
+
 	function newestFirst(a: DownloadManagerJob, b: DownloadManagerJob) {
 		return (b.finishedAt ?? '').localeCompare(a.finishedAt ?? '')
 	}
@@ -522,6 +589,11 @@ export function useDownloadManager() {
 			if (publish.status !== 'running') sharedInstancePublishes.value.delete(id)
 			return
 		}
+		const cfInstall = curseForgeInstalls.value.get(id)
+		if (cfInstall) {
+			if (cfInstall.status !== 'running') curseForgeInstalls.value.delete(id)
+			return
+		}
 		const job = jobs.value.get(id)
 		if (!job || job.status === 'queued' || job.status === 'running') return
 		await runAction(id, async () => {
@@ -553,13 +625,16 @@ export function useDownloadManager() {
 
 	async function copyDetails(id: string) {
 		await runAction(id, async () => {
+			const cfInstall = curseForgeInstalls.value.get(id)
 			const publish = sharedInstancePublishes.value.get(id)
 			const file = externalFileDownloads.value.get(id) ?? debugInfoExports.value.get(id)
-			const url = publish
-				? await copyAsPaste(publish.details ?? publish.error ?? '')
-				: file
-					? await copyAsPaste(file.error ?? '')
-					: await copyInstallJobDetails(id)
+			const url = cfInstall
+				? await copyAsPaste(cfInstall.error ?? '')
+				: publish
+					? await copyAsPaste(publish.details ?? publish.error ?? '')
+					: file
+						? await copyAsPaste(file.error ?? '')
+						: await copyInstallJobDetails(id)
 			if (disposed) return
 			if (url) await openExternalUrl(url)
 			copiedJobs.value.add(id)
@@ -592,6 +667,18 @@ export function useDownloadManager() {
 	const unlistenInstance = events.on('instance', () => {
 		void refreshMetadata()
 	})
+	let unlistenCurseForge: UnlistenFn | undefined
+	void listen<CfInstallProgressEvent>('curseforge-install-progress', (event) => {
+		if (!disposed) {
+			applyCurseForgeInstallProgress(event.payload)
+		}
+	}).then((fn) => {
+		if (disposed) {
+			fn()
+		} else {
+			unlistenCurseForge = fn
+		}
+	})
 	onMounted(() => {
 		void refresh()
 	})
@@ -599,6 +686,7 @@ export function useDownloadManager() {
 		disposed = true
 		unlisten()
 		unlistenInstance()
+		unlistenCurseForge?.()
 		if (clock) clearInterval(clock)
 		for (const timeout of copiedTimeouts.values()) clearTimeout(timeout)
 	})

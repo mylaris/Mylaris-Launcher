@@ -1,8 +1,10 @@
-use tauri::Runtime;
+use std::sync::Arc;
+
+use tauri::{Emitter, Runtime};
 use theseus::curseforge::{
     self, CfBlockedFile, CfCategory, CfClaimDownloadsResult, CfFilesResponse,
     CfInstallModResult, CfInstallModpackResult, CfKeyStatus, CfMod,
-    CfSearchParams, CfSearchResponse,
+    CfProgressCallback, CfSearchParams, CfSearchResponse,
 };
 
 use crate::api::Result;
@@ -84,30 +86,49 @@ pub async fn cf_install_mod_file(
 }
 
 #[tauri::command]
-pub async fn cf_install_modpack(
+pub async fn cf_install_modpack<R: Runtime>(
+    app: tauri::AppHandle<R>,
     mod_id: u64,
     file_id: u64,
     custom_name: Option<String>,
 ) -> Result<CfInstallModpackResult> {
-    Ok(curseforge::install_modpack(mod_id, file_id, custom_name).await?)
+    let cb: CfProgressCallback = Arc::new(move |event| {
+        let _ = app.emit("curseforge-install-progress", event);
+    });
+    Ok(
+        curseforge::install_modpack_with_progress(
+            mod_id,
+            file_id,
+            custom_name,
+            Some(cb),
+        )
+        .await?,
+    )
 }
 
 #[tauri::command]
-pub async fn cf_install_mod_to_new_instance(
+pub async fn cf_install_mod_to_new_instance<R: Runtime>(
+    app: tauri::AppHandle<R>,
     mod_id: u64,
     file_id: u64,
     instance_name: Option<String>,
     game_version: Option<String>,
     mod_loader: Option<u32>,
 ) -> Result<CfInstallModpackResult> {
-    Ok(curseforge::install_mod_to_new_instance(
-        mod_id,
-        file_id,
-        instance_name,
-        game_version,
-        mod_loader,
+    let cb: CfProgressCallback = Arc::new(move |event| {
+        let _ = app.emit("curseforge-install-progress", event);
+    });
+    Ok(
+        curseforge::install_mod_to_new_instance_with_progress(
+            mod_id,
+            file_id,
+            instance_name,
+            game_version,
+            mod_loader,
+            Some(cb),
+        )
+        .await?,
     )
-    .await?)
 }
 
 #[tauri::command]
