@@ -81,6 +81,18 @@ pub async fn set(settings: Settings) -> crate::Result<()> {
         };
     settings.update(&state.pool).await?;
 
+    if current_settings.discord_rpc != settings.discord_rpc
+        && let Err(err) = state
+            .presence
+            .discord_rpc
+            .clear_to_default(true, &state.pool, &state.process_manager)
+            .await
+    {
+        tracing::warn!(
+            "Failed to update Discord Rich Presence after settings change: {err}"
+        );
+    }
+
     if !settings.telemetry {
         if let Some(analytics) = &state.analytics {
             analytics.opt_out();
