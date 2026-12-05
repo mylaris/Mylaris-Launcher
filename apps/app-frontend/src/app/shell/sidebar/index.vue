@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { defineMessages, useScrollIndicator, useVIntl } from '@modrinth/ui'
-import { OverlayScrollbars } from 'overlayscrollbars'
+import { OverlayScrollbars, type PartialOptions } from 'overlayscrollbars'
 import { computed, onMounted, onScopeDispose, ref } from 'vue'
 
 import { useTheme } from '@/composables/use-theme'
@@ -35,14 +35,19 @@ const showFriendsList = computed(() => !showChecklist.value || hasLoggedIntoModr
 const accounts = ref<InstanceType<typeof AccountsCard> | null>(null)
 const friends = ref<InstanceType<typeof FriendsList> | null>(null)
 const scrollContainer = ref<HTMLElement | null>(null)
+const teleportTarget = ref<HTMLElement | null>(null)
 const scrollViewport = ref<HTMLElement | null>(null)
 const upgradeHeight = ref(0)
 const promotionPaddingStyle = computed(() =>
-	props.showAd ? { paddingBottom: `calc(1rem + ${upgradeHeight.value}px)` } : undefined,
+	props.showAd
+		? { paddingBottom: `calc(1rem + ${upgradeHeight.value}px)` }
+		: { paddingBottom: '2.5rem' },
 )
 const { showTopFade, showBottomFade, checkScrollState } = useScrollIndicator(scrollViewport)
 
 let removeScrollbarListener: (() => void) | undefined
+let sidebarResizeObserver: ResizeObserver | undefined
+let removeWindowResizeListener: (() => void) | undefined
 
 onMounted(() => {
 	if (!scrollContainer.value) return
@@ -50,9 +55,35 @@ onMounted(() => {
 	if (!scrollbars) return
 	scrollViewport.value = scrollbars.elements().viewport
 	removeScrollbarListener = scrollbars.on('updated', checkScrollState)
+
+	const handleViewportMetricsChange = () => {
+		scrollbars.update(true)
+		checkScrollState()
+	}
+
+	window.addEventListener('resize', handleViewportMetricsChange)
+	removeWindowResizeListener = () =>
+		window.removeEventListener('resize', handleViewportMetricsChange)
+
+	if (typeof ResizeObserver !== 'undefined') {
+		sidebarResizeObserver = new ResizeObserver(handleViewportMetricsChange)
+		sidebarResizeObserver.observe(scrollContainer.value)
+		if (teleportTarget.value) {
+			sidebarResizeObserver.observe(teleportTarget.value)
+		}
+		if (scrollViewport.value) {
+			sidebarResizeObserver.observe(scrollViewport.value)
+		}
+	}
+
+	requestAnimationFrame(handleViewportMetricsChange)
 })
 
-onScopeDispose(() => removeScrollbarListener?.())
+onScopeDispose(() => {
+	removeScrollbarListener?.()
+	removeWindowResizeListener?.()
+	sidebarResizeObserver?.disconnect()
+})
 
 const minecraftAccounts = computed<MinecraftAccountsActions | null>(() => {
 	const card = accounts.value
@@ -72,10 +103,17 @@ function showAddFriendModal() {
 
 defineExpose({ minecraftAccounts, showAddFriendModal })
 
-const scrollbarOptions = Object.freeze({
+const scrollbarOptions = Object.freeze<PartialOptions>({
 	overflow: {
 		x: 'hidden',
 		y: 'scroll',
+	},
+	scrollbars: {
+		visibility: 'auto',
+		autoHide: 'never',
+		autoHideSuspend: false,
+		dragScroll: true,
+		clickScroll: true,
 	},
 })
 
@@ -89,16 +127,16 @@ const messages = defineMessages({
 
 <template>
 	<div
-		class="app-sidebar mt-px relative flex h-[calc(100vh-var(--top-bar-height))] w-[300px] shrink-0 flex-col overflow-visible border-0 border-l-[1px] border-solid border-[--brand-gradient-border] before:pointer-events-none before:absolute before:inset-y-0 before:-left-8 before:w-8 before:content-['']"
+		class="app-sidebar mt-px relative flex h-[calc(100%-1px)] min-h-0 w-[300px] shrink-0 flex-col overflow-visible border-0 border-l-[1px] border-solid border-[--brand-gradient-border] before:pointer-events-none before:absolute before:inset-y-0 before:-left-8 before:w-8 before:content-['']"
 		:class="{
 			'before:shadow-[-15px_0_15px_-15px_rgba(0,0,0,0.1)_inset]': appTheme.advancedRendering,
 		}"
 	>
-		<div class="relative flex min-h-0 grow shrink flex-col">
+		<div class="relative flex flex-1 min-h-0 flex-col overflow-hidden">
 			<div
 				ref="scrollContainer"
 				v-overlay-scrollbars="scrollbarOptions"
-				class="app-sidebar-scrollable relative min-h-0 grow shrink"
+				class="app-sidebar-scrollable relative flex-1 min-h-0 h-full w-full"
 				data-overlayscrollbars-initialize
 			>
 				<OnboardingChecklist
@@ -108,6 +146,7 @@ const messages = defineMessages({
 				/>
 				<div
 					id="sidebar-teleport-target"
+					ref="teleportTarget"
 					class="sidebar-teleport-content empty:hidden"
 					:style="promotionPaddingStyle"
 				></div>
@@ -165,6 +204,13 @@ const messages = defineMessages({
 	--surface-5: var(--brand-gradient-border);
 	--color-divider: var(--brand-gradient-border);
 	--color-divider-dark: var(--brand-gradient-border);
+}
+
+.app-sidebar-scrollable :deep(.os-scrollbar-vertical) {
+	--os-size: 10px;
+	--os-padding-perpendicular: 2px;
+	--os-padding-axis: 4px;
+	z-index: 20;
 }
 
 .sidebar-teleport-content:empty + .sidebar-default-content.sidebar-enabled {

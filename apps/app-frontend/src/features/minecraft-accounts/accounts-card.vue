@@ -9,6 +9,20 @@
 			<SpinnerIcon v-else class="animate-spin" />
 			{{ formatMessage(messages.signInToMinecraft) }}
 		</Button>
+		<Button
+			v-if="detectedOriginalAccountsCount > 0"
+			type="outlined"
+			:disabled="importingOriginal || loginDisabled"
+			@click="importFromOriginal()"
+		>
+			<DownloadIcon v-if="!importingOriginal" />
+			<SpinnerIcon v-else class="animate-spin" />
+			{{
+				isRu
+					? `Импорт из Modrinth App (${detectedOriginalAccountsCount})`
+					: `Import from Modrinth App (${detectedOriginalAccountsCount})`
+			}}
+		</Button>
 	</div>
 	<Accordion
 		v-else
@@ -87,6 +101,7 @@
 
 <script setup lang="ts">
 import {
+	DownloadIcon,
 	LogInIcon,
 	PlusIcon,
 	RadioButtonCheckedIcon,
@@ -104,7 +119,7 @@ import {
 	useVIntl,
 } from '@modrinth/ui'
 import type { Ref } from 'vue'
-import { computed, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 
 import { useAppEvent } from '@/composables/use-app-event'
 import { handleSevereError } from '@/composables/use-error.js'
@@ -119,9 +134,17 @@ import {
 import { getPlayerHeadUrl } from '@/helpers/rendering/player-head'
 import type { Skin } from '@/helpers/skins'
 import { get_available_skins } from '@/helpers/skins'
+import i18n from '@/i18n.config'
+import {
+	detectOriginalLauncher,
+	linkOriginalLauncher,
+	type OriginalLauncherInfo,
+} from '@/platform/app-lib/settings/commands'
 
 const { formatMessage } = useVIntl()
-const { handleError } = injectNotificationManager()
+const { addNotification, handleError } = injectNotificationManager()
+
+const isRu = computed(() => /^(ru|uk|be|kk)/i.test(i18n.global.locale.value))
 
 const emit = defineEmits<{
 	change: []
@@ -139,7 +162,47 @@ const loginDisabled = ref(false)
 const defaultUser = ref<string | undefined>()
 const equippedSkin = ref<Skin | null>(null)
 const equippedHeadUrl = ref<string>()
+const detectedOriginal = ref<OriginalLauncherInfo | null>(null)
+const importingOriginal = ref(false)
+const detectedOriginalAccountsCount = computed(
+	() => detectedOriginal.value?.minecraft_accounts.length ?? 0,
+)
 let headRequest = 0
+
+async function refreshOriginalDetection() {
+	try {
+		detectedOriginal.value = await detectOriginalLauncher()
+	} catch {
+		detectedOriginal.value = null
+	}
+}
+
+async function importFromOriginal() {
+	if (!detectedOriginal.value?.path || importingOriginal.value) return
+	importingOriginal.value = true
+	try {
+		const res = await linkOriginalLauncher(detectedOriginal.value.path, false, true)
+		await refreshValues()
+		emit('change')
+		addNotification({
+			title: isRu.value ? 'Аккаунты перенесены' : 'Accounts imported',
+			text: isRu.value
+				? `Импортировано аккаунтов MC: ${res.minecraft_accounts_imported}, скинов: ${res.skins_imported}.`
+				: `Imported MC accounts: ${res.minecraft_accounts_imported}, skins: ${res.skins_imported}.`,
+			type: 'success',
+		})
+	} catch (error) {
+		handleError(error)
+	} finally {
+		importingOriginal.value = false
+	}
+}
+
+onMounted(() => {
+	if (accounts.value.length === 0) {
+		void refreshOriginalDetection()
+	}
+})
 
 async function updateHeadUrl(skin: Skin | null) {
 	const request = ++headRequest
@@ -254,6 +317,9 @@ async function logout(id: string) {
 		await setAccount(accounts.value[0])
 	} else {
 		emit('change')
+	}
+	if (accounts.value.length === 0) {
+		void refreshOriginalDetection()
 	}
 	trackEvent('AccountLogOut')
 }

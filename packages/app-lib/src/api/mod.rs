@@ -1,5 +1,6 @@
 //! API for interacting with Theseus
 pub mod cache;
+pub mod curseforge;
 pub mod debug_info;
 pub mod friends;
 pub mod handler;
@@ -11,6 +12,7 @@ pub mod minecraft_auth;
 pub mod minecraft_skins;
 pub mod mr_auth;
 pub mod onboarding_checklist;
+pub mod original_launcher;
 pub mod pack;
 pub mod process;
 pub mod reports;
@@ -50,7 +52,7 @@ pub mod prelude {
         data::*,
         event::CommandPayload,
         install, instance, jre, metadata, minecraft_auth, mr_auth,
-        onboarding_checklist, pack, process, settings,
+        onboarding_checklist, original_launcher, pack, process, settings,
         state::{ReleaseChannel, db_backup::app_db_backup_dir},
         util::{
             io::{IOError, canonicalize},

@@ -17,6 +17,7 @@ pub mod reports;
 pub mod settings;
 pub mod shortcuts;
 pub mod tags;
+pub mod themes;
 mod thumbnails;
 pub mod users;
 pub mod utils;
@@ -27,6 +28,7 @@ mod ads_occlusion_macos;
 #[cfg(windows)]
 mod ads_occlusion_windows;
 pub mod cache;
+pub mod curseforge;
 pub mod files;
 pub mod friends;
 pub mod worlds;

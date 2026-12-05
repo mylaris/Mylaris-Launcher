@@ -122,9 +122,9 @@
 	--color-blue-bg: rgba(31, 104, 192, 0.1);
 	--color-purple-bg: rgba(142, 50, 243, 0.1);
 
-	--color-brand: var(--color-green);
-	--color-brand-highlight: var(--color-green-highlight);
-	--color-brand-shadow: rgba(0, 175, 92, 0.7);
+	--color-brand: #8450d6;
+	--color-brand-highlight: rgba(132, 80, 214, 0.2);
+	--color-brand-shadow: rgba(132, 80, 214, 0.5);
 
 	--shadow-inset-lg: inset 0px -2px 2px hsla(221, 39%, 91%, 0.1);
 	--shadow-inset: inset 0px -2px 2px hsla(221, 39%, 91%, 0.05);
@@ -143,28 +143,28 @@
 
 	--brand-gradient-bg: linear-gradient(
 		0deg,
-		rgba(68, 182, 138, 0.175) 0%,
-		rgba(58, 250, 112, 0.125) 100%
+		rgba(132, 80, 214, 0.14) 0%,
+		rgba(160, 104, 240, 0.1) 100%
 	);
 	--brand-gradient-strong-bg: linear-gradient(
 		270deg,
-		rgba(68, 182, 138, 0.175) 0%,
-		rgba(36, 225, 91, 0.12) 100%
+		rgba(132, 80, 214, 0.14) 0%,
+		rgba(160, 104, 240, 0.1) 100%
 	);
 	--brand-gradient-button: rgba(255, 255, 255, 0.5);
-	--brand-gradient-border: rgba(32, 64, 32, 0.15);
-	--brand-gradient-fade-out-color: linear-gradient(to bottom, rgba(213, 235, 224, 0), #d0ece0 70%);
+	--brand-gradient-border: rgba(102, 58, 178, 0.16);
+	--brand-gradient-fade-out-color: linear-gradient(to bottom, rgba(235, 224, 248, 0), #e4d6f5 70%);
 
 	--color-button-bg-selected: var(--color-brand);
 	--color-button-text-selected: var(--color-accent-contrast);
 
 	--color-gradient-button-bg: linear-gradient(180deg, #f8f9fa 0%, #dce0e6 100%);
 
-	--loading-bar-gradient: linear-gradient(to right, var(--color-brand) 0%, #00af5c 100%);
+	--loading-bar-gradient: linear-gradient(to right, var(--color-brand) 0%, #a068f0 100%);
 
-	--splash-tint-top: rgba(185, 255, 207, 0.465);
+	--splash-tint-top: rgba(188, 152, 245, 0.42);
 	--splash-tint-bottom: rgba(183, 226, 255, 0.563);
-	--splash-overlay: rgba(181, 255, 213, 0.315);
+	--splash-overlay: rgba(214, 192, 248, 0.3);
 	--splash-cube-opacity: 0.4;
 	--splash-cube-blend: multiply;
 
@@ -355,9 +355,9 @@ html {
 	--color-blue-bg: rgba(79, 156, 255, 0.2);
 	--color-purple-bg: rgba(199, 138, 255, 0.2);
 
-	--color-brand: var(--color-green);
-	--color-brand-highlight: rgba(27, 217, 106, 0.25);
-	--color-brand-shadow: rgba(27, 217, 106, 0.7);
+	--color-brand: #a068f0;
+	--color-brand-highlight: rgba(160, 104, 240, 0.24);
+	--color-brand-shadow: rgba(141, 92, 213, 0.55);
 
 	--shadow-inset-lg: inset 0px -2px 2px hsla(221, 39%, 11%, 0.1);
 	--shadow-inset: inset 0px -2px 2px hsla(221, 39%, 11%, 0.05);
@@ -371,20 +371,20 @@ html {
 
 	--shadow-card: rgba(0, 0, 0, 0.25) 0px 2px 4px 0px;
 
-	--brand-gradient-bg: linear-gradient(0deg, rgba(14, 35, 19, 0.2) 0%, rgba(55, 137, 73, 0.1) 100%);
-	--brand-gradient-strong-bg: linear-gradient(270deg, #09110d 10%, #131f17 100%);
+	--brand-gradient-bg: linear-gradient(0deg, rgba(46, 26, 78, 0.26) 0%, rgba(141, 92, 213, 0.12) 100%);
+	--brand-gradient-strong-bg: linear-gradient(270deg, #0d0914 10%, #1a1226 100%);
 	--brand-gradient-button: rgba(255, 255, 255, 0.08);
-	--brand-gradient-border: rgba(155, 255, 160, 0.08);
-	--brand-gradient-fade-out-color: linear-gradient(to bottom, rgba(24, 30, 31, 0), #171d1e 80%);
+	--brand-gradient-border: rgba(184, 134, 250, 0.14);
+	--brand-gradient-fade-out-color: linear-gradient(to bottom, rgba(22, 18, 31, 0), #171322 80%);
 
 	--color-button-bg-selected: var(--color-brand-highlight);
 	--color-button-text-selected: var(--color-brand);
 
 	--color-gradient-button-bg: linear-gradient(180deg, #3a3d47 0%, #33363d 100%);
 
-	--loading-bar-gradient: linear-gradient(to right, var(--color-brand) 0%, #1ffa9a 100%);
+	--loading-bar-gradient: linear-gradient(to right, #8d5cd5 0%, #b886fa 100%);
 
-	--splash-tint-top: rgba(66, 131, 92, 0.275);
+	--splash-tint-top: rgba(152, 98, 232, 0.26);
 	--splash-tint-bottom: rgba(17, 35, 43, 0.5);
 	--splash-overlay: rgba(22, 24, 28, 0.64);
 	--splash-cube-opacity: 0.8;
@@ -425,13 +425,13 @@ html {
 
 	--brand-gradient-bg: linear-gradient(
 		0deg,
-		rgba(22, 66, 51, 0.15) 0%,
-		rgba(55, 137, 73, 0.1) 100%
+		rgba(42, 22, 74, 0.2) 0%,
+		rgba(141, 92, 213, 0.11) 100%
 	);
 	--brand-gradient-strong-bg: linear-gradient(
 		270deg,
-		rgba(9, 18, 14, 0.6) 10%,
-		rgba(19, 31, 23, 0.5) 100%
+		rgba(10, 7, 16, 0.65) 10%,
+		rgba(22, 14, 34, 0.55) 100%
 	);
 
 	--color-gradient-button-bg: linear-gradient(180deg, #1b1b20 0%, #25262b 100%);
@@ -453,8 +453,8 @@ html {
 	--color-text-default: #c3c4b3;
 	--color-text-tertiary: #9b9e98;
 
-	--color-brand: #4d9227;
-	--color-brand-highlight: #25421e;
+	--color-brand: #9a64e8;
+	--color-brand-highlight: rgba(154, 100, 232, 0.24);
 	--color-accent-contrast: #ffffff;
 	--color-ad: var(--color-brand-highlight);
 	--color-ad-raised: var(--color-brand);
@@ -476,4 +476,229 @@ html {
 	--color-gray-highlight: rgba(113, 128, 150, 0.25);
 
 	--brand-gradient-strong-bg: #3a3b38;
+}
+
+.pastel-purple-mode {
+	@extend .dark-mode;
+	--surface-1: #120f1a;
+	--surface-1-5: #161220;
+	--surface-2: #1a1626;
+	--surface-2-5: #201b2f;
+	--surface-3: #251f36;
+	--surface-4: #302846;
+	--surface-5: #3f355c;
+
+	--color-text-primary: #f5f0ff;
+	--color-text-default: #d6c8ee;
+	--color-text-tertiary: #9e8ec0;
+	--color-base: var(--color-text-default);
+	--color-secondary: var(--color-text-tertiary);
+	--color-contrast: var(--color-text-primary);
+	--color-accent-contrast: #140e22;
+
+	--color-brand: #a66ef2;
+	--color-brand-highlight: rgba(166, 110, 242, 0.24);
+	--color-brand-shadow: rgba(141, 92, 213, 0.52);
+
+	--color-button-bg: var(--surface-4);
+	--color-button-border: rgba(214, 200, 238, 0.14);
+	--color-divider: var(--surface-4);
+	--color-divider-dark: #4b3e6e;
+
+	--brand-gradient-bg: linear-gradient(
+		0deg,
+		rgba(52, 34, 88, 0.34) 0%,
+		rgba(185, 138, 255, 0.14) 100%
+	);
+	--brand-gradient-strong-bg: linear-gradient(270deg, #0f0c16 10%, #1d162b 100%);
+	--brand-gradient-button: rgba(220, 198, 255, 0.09);
+	--brand-gradient-border: rgba(196, 155, 255, 0.16);
+	--brand-gradient-fade-out-color: linear-gradient(to bottom, rgba(18, 15, 26, 0), #120f1a 80%);
+
+	--color-gradient-button-bg: linear-gradient(180deg, #352c4d 0%, #28213b 100%);
+	--loading-bar-gradient: linear-gradient(to right, #8d5cd5 0%, #b886fa 100%);
+
+	--splash-tint-top: rgba(160, 104, 240, 0.25);
+	--splash-tint-bottom: rgba(20, 15, 32, 0.72);
+	--splash-overlay: rgba(18, 15, 26, 0.72);
+}
+
+.catppuccin-mocha-mode {
+	@extend .dark-mode;
+	--surface-1: #181825;
+	--surface-1-5: #1b1b2a;
+	--surface-2: #1e1e2e;
+	--surface-2-5: #26273a;
+	--surface-3: #313244;
+	--surface-4: #45475a;
+	--surface-5: #585b70;
+
+	--color-text-primary: #cdd6f4;
+	--color-text-default: #bac2de;
+	--color-text-tertiary: #a6adc8;
+	--color-base: var(--color-text-default);
+	--color-secondary: var(--color-text-tertiary);
+	--color-contrast: var(--color-text-primary);
+	--color-accent-contrast: #11111b;
+
+	--color-brand: #cba6f7;
+	--color-brand-highlight: rgba(203, 166, 247, 0.24);
+	--color-brand-shadow: rgba(203, 166, 247, 0.55);
+
+	--color-button-bg: var(--surface-4);
+	--color-button-border: rgba(205, 214, 244, 0.14);
+	--color-divider: var(--surface-4);
+	--color-divider-dark: #585b70;
+
+	--brand-gradient-bg: linear-gradient(
+		0deg,
+		rgba(49, 50, 68, 0.35) 0%,
+		rgba(203, 166, 247, 0.12) 100%
+	);
+	--brand-gradient-strong-bg: linear-gradient(270deg, #11111b 10%, #1e1e2e 100%);
+	--brand-gradient-button: rgba(205, 214, 244, 0.08);
+	--brand-gradient-border: rgba(203, 166, 247, 0.15);
+	--brand-gradient-fade-out-color: linear-gradient(to bottom, rgba(24, 24, 37, 0), #181825 80%);
+
+	--color-gradient-button-bg: linear-gradient(180deg, #45475a 0%, #313244 100%);
+	--loading-bar-gradient: linear-gradient(to right, #cba6f7 0%, #f5c2e7 100%);
+
+	--splash-tint-top: rgba(203, 166, 247, 0.25);
+	--splash-tint-bottom: rgba(17, 17, 27, 0.6);
+	--splash-overlay: rgba(24, 24, 37, 0.65);
+}
+
+.dracula-mode {
+	@extend .dark-mode;
+	--surface-1: #191a21;
+	--surface-1-5: #1e1f29;
+	--surface-2: #21222c;
+	--surface-2-5: #282a36;
+	--surface-3: #343746;
+	--surface-4: #44475a;
+	--surface-5: #6272a4;
+
+	--color-text-primary: #f8f8f2;
+	--color-text-default: #e2e2dc;
+	--color-text-tertiary: #9ea8c7;
+	--color-base: var(--color-text-default);
+	--color-secondary: var(--color-text-tertiary);
+	--color-contrast: var(--color-text-primary);
+	--color-accent-contrast: #191a21;
+
+	--color-brand: #bd93f9;
+	--color-brand-highlight: rgba(189, 147, 249, 0.25);
+	--color-brand-shadow: rgba(189, 147, 249, 0.6);
+
+	--color-button-bg: var(--surface-4);
+	--color-button-border: rgba(248, 248, 242, 0.14);
+	--color-divider: var(--surface-4);
+	--color-divider-dark: #6272a4;
+
+	--brand-gradient-bg: linear-gradient(
+		0deg,
+		rgba(68, 71, 90, 0.35) 0%,
+		rgba(189, 147, 249, 0.14) 100%
+	);
+	--brand-gradient-strong-bg: linear-gradient(270deg, #191a21 10%, #282a36 100%);
+	--brand-gradient-button: rgba(248, 248, 242, 0.08);
+	--brand-gradient-border: rgba(189, 147, 249, 0.16);
+	--brand-gradient-fade-out-color: linear-gradient(to bottom, rgba(25, 26, 33, 0), #191a21 80%);
+
+	--color-gradient-button-bg: linear-gradient(180deg, #44475a 0%, #343746 100%);
+	--loading-bar-gradient: linear-gradient(to right, #bd93f9 0%, #ff79c6 100%);
+
+	--splash-tint-top: rgba(189, 147, 249, 0.25);
+	--splash-tint-bottom: rgba(25, 26, 33, 0.6);
+	--splash-overlay: rgba(25, 26, 33, 0.65);
+}
+
+.nord-mode {
+	@extend .dark-mode;
+	--surface-1: #242933;
+	--surface-1-5: #292e39;
+	--surface-2: #2e3440;
+	--surface-2-5: #353c4a;
+	--surface-3: #3b4252;
+	--surface-4: #434c5e;
+	--surface-5: #4c566a;
+
+	--color-text-primary: #eceff4;
+	--color-text-default: #d8dee9;
+	--color-text-tertiary: #9aa5b8;
+	--color-base: var(--color-text-default);
+	--color-secondary: var(--color-text-tertiary);
+	--color-contrast: var(--color-text-primary);
+	--color-accent-contrast: #242933;
+
+	--color-brand: #88c0d0;
+	--color-brand-highlight: rgba(136, 192, 208, 0.24);
+	--color-brand-shadow: rgba(136, 192, 208, 0.55);
+
+	--color-button-bg: var(--surface-4);
+	--color-button-border: rgba(236, 239, 244, 0.14);
+	--color-divider: var(--surface-4);
+	--color-divider-dark: #4c566a;
+
+	--brand-gradient-bg: linear-gradient(
+		0deg,
+		rgba(59, 66, 82, 0.4) 0%,
+		rgba(136, 192, 208, 0.14) 100%
+	);
+	--brand-gradient-strong-bg: linear-gradient(270deg, #242933 10%, #2e3440 100%);
+	--brand-gradient-button: rgba(236, 239, 244, 0.08);
+	--brand-gradient-border: rgba(136, 192, 208, 0.16);
+	--brand-gradient-fade-out-color: linear-gradient(to bottom, rgba(36, 41, 51, 0), #242933 80%);
+
+	--color-gradient-button-bg: linear-gradient(180deg, #434c5e 0%, #3b4252 100%);
+	--loading-bar-gradient: linear-gradient(to right, #88c0d0 0%, #81a1c1 100%);
+
+	--splash-tint-top: rgba(136, 192, 208, 0.25);
+	--splash-tint-bottom: rgba(36, 41, 51, 0.6);
+	--splash-overlay: rgba(36, 41, 51, 0.65);
+}
+
+.rose-pine-mode {
+	@extend .dark-mode;
+	--surface-1: #191724;
+	--surface-1-5: #1c1a29;
+	--surface-2: #1f1d2e;
+	--surface-2-5: #232034;
+	--surface-3: #26233a;
+	--surface-4: #403d52;
+	--surface-5: #524f67;
+
+	--color-text-primary: #e0def4;
+	--color-text-default: #c4c1de;
+	--color-text-tertiary: #908caa;
+	--color-base: var(--color-text-default);
+	--color-secondary: var(--color-text-tertiary);
+	--color-contrast: var(--color-text-primary);
+	--color-accent-contrast: #191724;
+
+	--color-brand: #c4a7e7;
+	--color-brand-highlight: rgba(196, 167, 231, 0.24);
+	--color-brand-shadow: rgba(196, 167, 231, 0.55);
+
+	--color-button-bg: var(--surface-4);
+	--color-button-border: rgba(224, 222, 244, 0.14);
+	--color-divider: var(--surface-4);
+	--color-divider-dark: #524f67;
+
+	--brand-gradient-bg: linear-gradient(
+		0deg,
+		rgba(38, 35, 58, 0.4) 0%,
+		rgba(196, 167, 231, 0.14) 100%
+	);
+	--brand-gradient-strong-bg: linear-gradient(270deg, #191724 10%, #26233a 100%);
+	--brand-gradient-button: rgba(224, 222, 244, 0.08);
+	--brand-gradient-border: rgba(196, 167, 231, 0.16);
+	--brand-gradient-fade-out-color: linear-gradient(to bottom, rgba(25, 23, 36, 0), #191724 80%);
+
+	--color-gradient-button-bg: linear-gradient(180deg, #403d52 0%, #26233a 100%);
+	--loading-bar-gradient: linear-gradient(to right, #c4a7e7 0%, #ebbcba 100%);
+
+	--splash-tint-top: rgba(196, 167, 231, 0.25);
+	--splash-tint-bottom: rgba(25, 23, 36, 0.6);
+	--splash-overlay: rgba(25, 23, 36, 0.65);
 }

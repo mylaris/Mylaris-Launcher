@@ -93,6 +93,7 @@ import SurveyPopup from '@/components/ui/SurveyPopup.vue'
 import { useCheckDisableMouseover } from '@/composables/macCssFix.js'
 import { useAppEvent } from '@/composables/use-app-event'
 import { useAppSettings } from '@/composables/use-app-settings.ts'
+import { useCustomThemes } from '@/composables/use-custom-themes.ts'
 import { useError } from '@/composables/use-error.js'
 import { useInstanceMetadataRefresh } from '@/composables/use-instance-metadata-refresh'
 import { useQuickInstanceLimit } from '@/composables/use-quick-instance-limit.ts'
@@ -208,6 +209,7 @@ import { AppPopupNotificationManager } from './providers/app-popup-notifications
 debugStartup('App setup entered')
 const appSettings = useAppSettings()
 const appTheme = useTheme()
+const customThemes = useCustomThemes()
 const quickInstances = useQuickInstanceLimit()
 const router = useRouter()
 const route = useRoute()
@@ -250,6 +252,7 @@ watch(
 const forceSidebar = computed(
 	() =>
 		route.path.startsWith('/browse') ||
+		route.path.startsWith('/curseforge') ||
 		route.path.startsWith('/project') ||
 		route.path.startsWith('/user'),
 )
@@ -340,10 +343,8 @@ const hasPlus = computed(
 		(hasMidasBadge(credentials.value.user) ||
 			hasActivePride26Midas(authenticatedModrinthUser.value?.campaigns?.pride_26)),
 )
-const showAd = computed(
-	() => sidebarVisible.value && !hasPlus.value && credentials.value !== undefined,
-)
-const adConsentAvailable = computed(() => credentials.value !== undefined && !hasPlus.value)
+const showAd = computed(() => false)
+const adConsentAvailable = computed(() => false)
 providePageContext({
 	hierarchicalSidebarAvailable: ref(true),
 	showAds: showAd,
@@ -761,7 +762,21 @@ async function setupApp() {
 		)
 	}
 
-	appTheme.preferred = theme
+	let resolvedTheme = theme
+	if (!localStorage.getItem('mylaris-default-theme-v1')) {
+		localStorage.setItem('mylaris-default-theme-v1', '1')
+		if (theme === 'dark') {
+			resolvedTheme = 'pastel-purple'
+			try {
+				const currentSettings = await getSettings()
+				await setSettings({ ...currentSettings, theme: 'pastel-purple' })
+			} catch (err) {
+				console.warn('Failed to persist default pastel-purple theme:', err)
+			}
+		}
+	}
+
+	appTheme.preferred = resolvedTheme
 	appTheme.advancedRendering = advanced_rendering
 	appTheme.syncAcrossDevices = sync_theme_across_devices
 	appSettings.syncBehaviorAcrossDevices = sync_behavior_across_devices
@@ -788,6 +803,7 @@ async function setupApp() {
 	appSettings.friendsPendingCollapsed = friends_pending_collapsed
 	appSettings.devMode = developer_mode
 	stateInitialized.value = true
+	void customThemes.initCustomThemes()
 	debugStartup('App state initialized')
 	await traceStartupStep('Render initialized app', nextTick)
 	await newUpdateModal.value?.notifyForVersion(version, pending_update_toast_for_version)
@@ -2048,7 +2064,10 @@ provideAppUpdateDownloadProgress(appUpdateDownload)
 				:is-primary="(route) => route.path === '/'"
 				:is-subpage="
 					() =>
-						(route.path.startsWith('/browse') || route.path.startsWith('/project')) && route.query.i
+						(route.path.startsWith('/browse') ||
+							route.path.startsWith('/curseforge') ||
+							route.path.startsWith('/project')) &&
+						route.query.i
 				"
 			>
 				<PlayIcon class="ml-0.5" />
@@ -2056,7 +2075,12 @@ provideAppUpdateDownloadProgress(appUpdateDownload)
 			<NavButton
 				v-tooltip.right="formatMessage(commonMessages.discoverContentLabel)"
 				to="/browse/modpack"
-				:is-primary="() => route.path.startsWith('/browse') && !route.query.i && !route.query.sid"
+				:is-primary="
+					() =>
+						(route.path.startsWith('/browse') || route.path.startsWith('/curseforge')) &&
+						!route.query.i &&
+						!route.query.sid
+				"
 				:is-subpage="
 					(route) => route.path.startsWith('/project') && !route.query.i && !route.query.sid
 				"
@@ -2356,6 +2380,7 @@ provideAppUpdateDownloadProgress(appUpdateDownload)
 
 	display: grid;
 	grid-template-columns: 1fr 0px;
+	grid-template-rows: minmax(0, 1fr);
 	// transition: grid-template-columns 0.4s ease-in-out;
 
 	&.sidebar-enabled {
@@ -2462,9 +2487,9 @@ provideAppUpdateDownloadProgress(appUpdateDownload)
 <style>
 .os-theme-dark,
 .os-theme-light {
-	--os-handle-bg: var(--color-scrollbar) !important;
-	--os-handle-bg-hover: var(--color-scrollbar) !important;
-	--os-handle-bg-active: var(--color-scrollbar) !important;
+	--os-handle-bg: color-mix(in srgb, var(--color-contrast) 26%, transparent) !important;
+	--os-handle-bg-hover: color-mix(in srgb, var(--color-contrast) 44%, transparent) !important;
+	--os-handle-bg-active: color-mix(in srgb, var(--color-brand) 75%, var(--color-contrast)) !important;
 }
 
 .windows {

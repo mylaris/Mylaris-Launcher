@@ -1,8 +1,28 @@
 import { prepareThemeColorTransition } from '@modrinth/ui'
 import { computed, reactive, ref, watch } from 'vue'
 
-export const THEME_OPTIONS = ['dark', 'light', 'oled', 'retro', 'system'] as const
-export const DARK_THEMES = ['dark', 'oled', 'retro'] as const
+export const THEME_OPTIONS = [
+	'pastel-purple',
+	'dark',
+	'light',
+	'oled',
+	'retro',
+	'catppuccin-mocha',
+	'dracula',
+	'nord',
+	'rose-pine',
+	'system',
+] as const
+export const DARK_THEMES = [
+	'pastel-purple',
+	'dark',
+	'oled',
+	'retro',
+	'catppuccin-mocha',
+	'dracula',
+	'nord',
+	'rose-pine',
+] as const
 
 export type ColorTheme = (typeof THEME_OPTIONS)[number]
 export type DarkTheme = (typeof DARK_THEMES)[number]
@@ -27,12 +47,20 @@ function loadPreferredTheme(): ColorTheme {
 	}
 
 	for (const option of THEME_OPTIONS) {
-		if (option !== 'system' && document.documentElement.classList.contains(`${option}-mode`)) {
+		if (
+			option !== 'system' &&
+			option !== 'dark' &&
+			document.documentElement.classList.contains(`${option}-mode`)
+		) {
 			return option
 		}
 	}
 
-	return 'dark'
+	if (document.documentElement.classList.contains('light-mode')) {
+		return 'light'
+	}
+
+	return 'pastel-purple'
 }
 
 function loadPreferredDarkTheme(): DarkTheme {
@@ -45,7 +73,7 @@ function loadPreferredDarkTheme(): DarkTheme {
 		// storage blocked or full
 	}
 
-	return 'dark'
+	return 'pastel-purple'
 }
 
 const preferred = ref<ColorTheme>(loadPreferredTheme())
@@ -105,6 +133,9 @@ watch(
 		const html = document.documentElement
 		for (const option of THEME_OPTIONS) {
 			html.classList.remove(`${option}-mode`)
+		}
+		if (isDarkTheme(theme) && theme !== 'dark') {
+			html.classList.add('dark-mode')
 		}
 		html.classList.add(`${theme}-mode`)
 	},

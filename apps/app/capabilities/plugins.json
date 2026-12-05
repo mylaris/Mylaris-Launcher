@@ -113,6 +113,8 @@
 		"utils:default",
 		"ads:default",
 		"friends:default",
-		"worlds:default"
+		"worlds:default",
+		"themes:default",
+		"curseforge:default"
 	]
 }

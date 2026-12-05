@@ -22,6 +22,79 @@ mod updater_impl;
 #[cfg(not(feature = "updater"))]
 mod updater_impl_noop;
 
+#[cfg(target_os = "windows")]
+fn apply_windows_taskbar_icon(hwnd: windows::Win32::Foundation::HWND) {
+    use std::sync::OnceLock;
+    use windows::Win32::Foundation::{LPARAM, WPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CreateIconFromResourceEx, GCLP_HICON, GCLP_HICONSM, GetSystemMetrics,
+        ICON_BIG, ICON_SMALL, LR_DEFAULTCOLOR, SM_CXICON, SM_CXSMICON,
+        SM_CYICON, SM_CYSMICON, SendMessageW, SetClassLongPtrW, WM_SETICON,
+    };
+
+    // Windows CreateIconFromResourceEx supports PNG icon payloads up to 256x256.
+    const APP_ICON_PNG: &[u8] = include_bytes!("../icons/128x128@2x.png");
+    static CACHED_ICONS: OnceLock<Option<(isize, isize)>> = OnceLock::new();
+
+    let icons = CACHED_ICONS.get_or_init(|| unsafe {
+        let big_cx = GetSystemMetrics(SM_CXICON).max(64);
+        let big_cy = GetSystemMetrics(SM_CYICON).max(64);
+        let small_cx = GetSystemMetrics(SM_CXSMICON).max(16);
+        let small_cy = GetSystemMetrics(SM_CYSMICON).max(16);
+
+        let big = match CreateIconFromResourceEx(
+            APP_ICON_PNG,
+            true,
+            0x0003_0000,
+            big_cx,
+            big_cy,
+            LR_DEFAULTCOLOR,
+        ) {
+            Ok(icon) => icon.0 as isize,
+            Err(e) => {
+                tracing::warn!("Failed to create large Windows taskbar icon: {e}");
+                return None;
+            }
+        };
+
+        let small = match CreateIconFromResourceEx(
+            APP_ICON_PNG,
+            true,
+            0x0003_0000,
+            small_cx,
+            small_cy,
+            LR_DEFAULTCOLOR,
+        ) {
+            Ok(icon) => icon.0 as isize,
+            Err(e) => {
+                tracing::warn!("Failed to create small Windows taskbar icon: {e}");
+                big
+            }
+        };
+
+        Some((big, small))
+    });
+
+    if let Some(&(big, small)) = icons.as_ref() {
+        unsafe {
+            SetClassLongPtrW(hwnd, GCLP_HICON, big);
+            SetClassLongPtrW(hwnd, GCLP_HICONSM, small);
+            let _ = SendMessageW(
+                hwnd,
+                WM_SETICON,
+                Some(WPARAM(ICON_BIG as usize)),
+                Some(LPARAM(big)),
+            );
+            let _ = SendMessageW(
+                hwnd,
+                WM_SETICON,
+                Some(WPARAM(ICON_SMALL as usize)),
+                Some(LPARAM(small)),
+            );
+        }
+    }
+}
+
 // Should be called in launcher initialization
 #[tracing::instrument(skip_all)]
 #[tauri::command]
@@ -53,6 +126,10 @@ async fn initialize_state(
 #[tauri::command]
 fn show_window(app: tauri::AppHandle) {
     let win = app.get_window("main").unwrap();
+    #[cfg(target_os = "windows")]
+    if let Ok(hwnd) = win.hwnd() {
+        apply_windows_taskbar_icon(hwnd);
+    }
     if let Err(e) = win.show() {
         DialogBuilder::message()
             .set_level(MessageLevel::Error)
@@ -65,6 +142,10 @@ fn show_window(app: tauri::AppHandle) {
             .unwrap();
         panic!("cannot display application window")
     } else {
+        #[cfg(target_os = "windows")]
+        if let Ok(hwnd) = win.hwnd() {
+            apply_windows_taskbar_icon(hwnd);
+        }
         let _ = win.set_focus();
     }
 }
@@ -236,6 +317,8 @@ fn main() {
                     } {
                         tracing::warn!("Failed to refresh window frame: {e}");
                     }
+
+                    apply_windows_taskbar_icon(hwnd);
                 })
                 .build(),
         );
@@ -329,6 +412,8 @@ fn main() {
         .plugin(api::ads::init())
         .plugin(api::friends::init())
         .plugin(api::worlds::init())
+        .plugin(api::themes::init())
+        .plugin(api::curseforge::init())
         .manage(PendingUpdateData::default())
         .manage(RestartAfterPendingUpdate::default())
         .invoke_handler(tauri::generate_handler![

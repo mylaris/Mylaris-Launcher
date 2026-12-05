@@ -442,6 +442,14 @@ pub enum Theme {
     Oled,
     Retro,
     System,
+    #[serde(rename = "pastel-purple")]
+    PastelPurple,
+    #[serde(rename = "catppuccin-mocha")]
+    CatppuccinMocha,
+    Dracula,
+    Nord,
+    #[serde(rename = "rose-pine")]
+    RosePine,
 }
 
 impl Theme {
@@ -452,6 +460,11 @@ impl Theme {
             Theme::Oled => "oled",
             Theme::Retro => "retro",
             Theme::System => "system",
+            Theme::PastelPurple => "pastel-purple",
+            Theme::CatppuccinMocha => "catppuccin-mocha",
+            Theme::Dracula => "dracula",
+            Theme::Nord => "nord",
+            Theme::RosePine => "rose-pine",
         }
     }
 
@@ -462,7 +475,12 @@ impl Theme {
             "oled" => Theme::Oled,
             "retro" => Theme::Retro,
             "system" => Theme::System,
-            _ => Theme::Dark,
+            "pastel-purple" => Theme::PastelPurple,
+            "catppuccin-mocha" => Theme::CatppuccinMocha,
+            "dracula" => Theme::Dracula,
+            "nord" => Theme::Nord,
+            "rose-pine" => Theme::RosePine,
+            _ => Theme::PastelPurple,
         }
     }
 }

@@ -3,9 +3,11 @@ import type { Labrinth } from '@modrinth/api-client'
 import {
 	CheckIcon,
 	CompassIcon,
+	CurseForgeIcon,
 	ExternalIcon,
 	GlobeIcon,
 	PlusIcon,
+	RefreshCwIcon,
 	ServerStackIcon,
 	SpinnerIcon,
 } from '@modrinth/assets'
@@ -19,6 +21,7 @@ import type {
 import {
 	BrowsePageLayout,
 	BrowseSidebar,
+	Button,
 	commonMessages,
 	ContextMenu,
 	CreationFlowModal,
@@ -31,6 +34,7 @@ import {
 	getTargetInstallPreferences,
 	injectNotificationManager,
 	isServerContentEnvironmentProjectType,
+	NavTabs,
 	parseServerContentEnvironment,
 	preferencesDiffer,
 	provideBrowseManager,
@@ -51,15 +55,18 @@ import { useRoute, useRouter } from 'vue-router'
 import { useAppEvent } from '@/composables/use-app-event'
 import { useAppSettings } from '@/composables/use-app-settings.ts'
 import { get_project, get_search_results_v3, get_version_many } from '@/helpers/cache.js'
+import { cfCreateDesktopShortcut } from '@/helpers/curseforge'
 import {
 	get_installed_project_ids as getInstalledProjectIds,
 	getInstanceIconUrl,
 	list as listInstances,
 } from '@/helpers/instance'
 import { get_loader_versions as getLoaderManifest } from '@/helpers/metadata'
+import { syncAllPacksAndImportCurseForge } from '@/helpers/pack-sync'
 import { get as getSettings, set as setSettings } from '@/helpers/settings.ts'
 import { get_categories, get_game_versions, get_loaders } from '@/helpers/tags'
 import { get_instance_worlds } from '@/helpers/worlds'
+import i18n from '@/i18n.config'
 import {
 	instanceDetailQueryOptions,
 	instanceKeys,
@@ -73,7 +80,7 @@ import { useCachedServerIcon } from '@/shared/composables/use-cached-server-icon
 import { provideServerInstallContent, useServerInstallContent } from './server-install-content'
 import { useAppServerBrowse } from './use-app-server-browse'
 
-const { handleError } = injectNotificationManager()
+const { addNotification, handleError } = injectNotificationManager()
 const { formatMessage } = useVIntl()
 const { installingServerProjects, playServerProject, showAddServerToInstanceModal } =
 	injectServerInstall()
@@ -1485,10 +1492,105 @@ provideBrowseManager({
 	offline,
 	lockedFilterMessages,
 })
+const sourceTabs = [
+	{ label: 'Modrinth', href: '#modrinth', icon: CompassIcon },
+	{ label: 'CurseForge', href: '#curseforge', icon: CurseForgeIcon },
+]
+
+const isRuBrowse = computed(() => /^(ru|uk|be|kk)/i.test(i18n.global.locale.value))
+const syncingPacks = ref(false)
+const creatingShortcut = ref(false)
+
+function switchToCurseForge() {
+	const typeParam = String(projectType.value ?? 'modpack')
+	const targetType = ['modpack', 'mod', 'resourcepack', 'shader'].includes(typeParam)
+		? typeParam
+		: 'modpack'
+	void router.push({
+		path: `/curseforge/${targetType}`,
+		query: route.query.i ? { i: String(route.query.i) } : undefined,
+	})
+}
+
+function handleSourceTabClick(index: number) {
+	if (index === 1) {
+		switchToCurseForge()
+	}
+}
+
+async function handleBrowseSyncPacks() {
+	if (syncingPacks.value) return
+	syncingPacks.value = true
+	try {
+		const { syncedCount, importedCount } = await syncAllPacksAndImportCurseForge()
+		await queryClient.invalidateQueries({ queryKey: ['instances'] })
+		const text = isRuBrowse.value
+			? importedCount > 0
+				? `Обновлено сборок: ${syncedCount}, импортировано из CurseForge: ${importedCount}.`
+				: `Проверены и синхронизированы файлы в ${syncedCount} сборках.`
+			: importedCount > 0
+				? `Synced ${syncedCount} instance(s) and imported ${importedCount} from CurseForge App.`
+				: `Verified and synced content across ${syncedCount} instance(s).`
+		addNotification({
+			title: isRuBrowse.value ? 'Паки синхронизированы' : 'Packs synchronized',
+			text,
+			type: 'success',
+		})
+	} catch (error) {
+		handleError(error)
+	} finally {
+		syncingPacks.value = false
+	}
+}
+
+async function handleBrowseCreateShortcut() {
+	if (creatingShortcut.value) return
+	creatingShortcut.value = true
+	try {
+		const path = await cfCreateDesktopShortcut()
+		addNotification({
+			title: isRuBrowse.value ? 'Ярлык создан на рабочем столе' : 'Desktop shortcut created',
+			text: path || 'Mylaris Launcher.lnk',
+			type: 'success',
+		})
+	} catch (error) {
+		handleError(error)
+	} finally {
+		creatingShortcut.value = false
+	}
+}
 </script>
 
 <template>
-	<div class="flex flex-col gap-2 p-6">
+	<div class="flex flex-col gap-4 p-6">
+		<div v-if="!isServerContext && !isFromWorlds" class="flex flex-wrap items-center justify-between gap-3">
+			<NavTabs
+				mode="local"
+				:active-index="0"
+				:links="sourceTabs"
+				@tab-click="handleSourceTabClick"
+			/>
+			<div class="flex flex-wrap items-center gap-2">
+				<Button
+					size="sm"
+					type="outlined"
+					:loading="syncingPacks"
+					@click="handleBrowseSyncPacks"
+				>
+					<RefreshCwIcon class="size-4" aria-hidden="true" />
+					{{ isRuBrowse ? 'Синхронизировать паки' : 'Sync Packs' }}
+				</Button>
+				<Button
+					size="sm"
+					type="outlined"
+					:loading="creatingShortcut"
+					@click="handleBrowseCreateShortcut"
+				>
+					<ExternalIcon class="size-4" aria-hidden="true" />
+					{{ isRuBrowse ? 'Ярлык на рабочий стол' : 'Desktop Shortcut' }}
+				</Button>
+			</div>
+		</div>
 		<BrowsePageLayout>
 			<template #after>
 				<ContextMenu ref="contextMenuRef" :label="formatMessage(messages.projectActionsLabel)">

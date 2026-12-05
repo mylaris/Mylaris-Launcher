@@ -40,6 +40,14 @@ const themeLabels = defineMessages({
 	},
 })
 
+const customThemeDisplayNames: Record<string, string> = {
+	'pastel-purple': 'Pastel Purple',
+	'catppuccin-mocha': 'Catppuccin Mocha',
+	dracula: 'Dracula',
+	nord: 'Nord',
+	'rose-pine': 'Rosé Pine',
+}
+
 const themeTooltips = defineMessages({
 	preferredLight: {
 		id: 'settings.display.theme.preferred-light-theme',
@@ -52,6 +60,9 @@ const themeTooltips = defineMessages({
 })
 
 function formatTheme(theme: T): string {
+	if (theme in customThemeDisplayNames) {
+		return customThemeDisplayNames[theme]
+	}
 	const message = themeLabels[theme as keyof typeof themeLabels]
 	return message ? formatMessage(message) : theme
 }
@@ -75,7 +86,9 @@ function getPreviewClass(option: T): string {
 		>
 			<div class="preview" :class="getPreviewClass(option)" aria-hidden="true">
 				<div class="example-card rounded-lg border border-solid border-surface-4 bg-surface-3">
-					<div class="example-icon"></div>
+					<div class="example-icon">
+						<span class="example-accent"></span>
+					</div>
 					<div class="example-text-1"></div>
 					<div class="example-text-2"></div>
 				</div>
@@ -127,6 +140,26 @@ function getPreviewClass(option: T): string {
 		&.retro-mode {
 			@extend .retro-mode;
 		}
+
+		&.pastel-purple-mode {
+			@extend .pastel-purple-mode;
+		}
+
+		&.catppuccin-mocha-mode {
+			@extend .catppuccin-mocha-mode;
+		}
+
+		&.dracula-mode {
+			@extend .dracula-mode;
+		}
+
+		&.nord-mode {
+			@extend .nord-mode;
+		}
+
+		&.rose-pine-mode {
+			@extend .rose-pine-mode;
+		}
 	}
 
 	.preview .example-card {
@@ -137,6 +170,8 @@ function getPreviewClass(option: T): string {
 		grid-template-columns: auto 1fr;
 		gap: 0.5rem;
 		outline: 2px solid transparent;
+		background-color: var(--surface-3);
+		border-color: var(--surface-4);
 
 		.example-icon {
 			grid-area: icon;
@@ -145,6 +180,16 @@ function getPreviewClass(option: T): string {
 			background-color: var(--color-button-bg);
 			border-radius: var(--radius-sm);
 			outline: 2px solid transparent;
+			display: flex;
+			align-items: center;
+			justify-content: center;
+
+			.example-accent {
+				width: 0.9rem;
+				height: 0.9rem;
+				border-radius: var(--radius-xs);
+				background-color: var(--color-brand);
+			}
 		}
 
 		.example-text-1,

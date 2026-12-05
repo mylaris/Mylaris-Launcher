@@ -7,3 +7,13 @@ rustflags = ["-C", "link-args=/STACK:16777220"]
 
 [target.x86_64-pc-windows-msvc]
 linker = "rust-lld"
+
+[env]
+MODRINTH_URL = "https://modrinth.com/"
+MODRINTH_API_BASE_URL = "https://api.modrinth.com/"
+SHARED_INSTANCES_API_BASE_URL = "https://shared-instances.modrinth.com/"
+MODRINTH_ARCHON_BASE_URL = "https://archon.modrinth.com/"
+MODRINTH_API_URL = "https://api.modrinth.com/v2/"
+MODRINTH_API_URL_V3 = "https://api.modrinth.com/v3/"
+MODRINTH_SOCKET_URL = "wss://api.modrinth.com/"
+MODRINTH_LAUNCHER_META_URL = "https://launcher-meta.modrinth.com/"

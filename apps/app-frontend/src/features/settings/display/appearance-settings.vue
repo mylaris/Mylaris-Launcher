@@ -14,6 +14,15 @@ import { type ColorTheme, isDarkTheme, useTheme } from '@/composables/use-theme.
 import { injectAppSettingsModal } from '@/features/settings/app-settings-modal/context'
 import { type AppSettings, get, set } from '@/helpers/settings.ts'
 
+import CustomThemesPanel from './custom-themes-panel.vue'
+
+const LABRINTH_REMOTE_THEMES = ['dark', 'light', 'oled', 'retro'] as const
+type LabrinthTheme = (typeof LABRINTH_REMOTE_THEMES)[number]
+
+function isLabrinthTheme(value: string): value is LabrinthTheme {
+	return (LABRINTH_REMOTE_THEMES as readonly string[]).includes(value)
+}
+
 const theme = useTheme()
 const appSettings = useAppSettings()
 const auth = injectAuth()
@@ -44,7 +53,8 @@ const { saved, current, changes, saving, hasChanges, reset, save } = useSavable(
 		if (
 			value.syncAcrossDevices &&
 			auth.user.value &&
-			(appearanceChanges.theme !== undefined || appearanceChanges.syncAcrossDevices !== undefined)
+			(appearanceChanges.theme !== undefined || appearanceChanges.syncAcrossDevices !== undefined) &&
+			(value.theme === 'system' || isLabrinthTheme(value.theme))
 		) {
 			await updatePreferences({
 				appearance: value.theme === 'system' ? { auto: true } : { auto: false, theme: value.theme },
@@ -70,11 +80,7 @@ const { saved, current, changes, saving, hasChanges, reset, save } = useSavable(
 	},
 )
 
-const themeOptions = computed(() =>
-	theme.options.filter(
-		(option) => option !== 'retro' || appSettings.devMode || current.value.theme === 'retro',
-	),
-)
+const themeOptions = computed(() => theme.options)
 
 const preferredDarkTheme = computed(() =>
 	isDarkTheme(current.value.theme) ? current.value.theme : theme.preferredDark,
@@ -158,5 +164,8 @@ provideAppearanceSettings({
 </script>
 
 <template>
-	<AppearanceSettingsLayout />
+	<div>
+		<AppearanceSettingsLayout />
+		<CustomThemesPanel class="mt-8 border-0 border-t border-solid border-divider pt-6" />
+	</div>
 </template>

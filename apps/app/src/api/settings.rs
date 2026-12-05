@@ -11,7 +11,10 @@ pub fn init<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
             store_cleanup,
             store_set_cache_limit,
             cancel_directory_change,
-            default_app_directory
+            default_app_directory,
+            detect_original_launcher,
+            link_original_launcher,
+            unlink_original_launcher
         ])
         .build()
 }
@@ -19,6 +22,32 @@ pub fn init<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
 #[tauri::command]
 pub async fn default_app_directory() -> Result<std::path::PathBuf> {
     Ok(settings::default_app_directory().await?)
+}
+
+#[tauri::command]
+pub async fn detect_original_launcher(
+    custom_path: Option<String>,
+) -> Result<Option<theseus::original_launcher::OriginalLauncherInfo>> {
+    Ok(theseus::original_launcher::detect_original_launcher(custom_path).await?)
+}
+
+#[tauri::command]
+pub async fn link_original_launcher(
+    path: String,
+    link_instances: bool,
+    import_accounts: bool,
+) -> Result<theseus::original_launcher::OriginalLauncherSyncResult> {
+    Ok(theseus::original_launcher::link_original_launcher(
+        path,
+        link_instances,
+        import_accounts,
+    )
+    .await?)
+}
+
+#[tauri::command]
+pub async fn unlink_original_launcher() -> Result<()> {
+    Ok(theseus::original_launcher::unlink_original_launcher().await?)
 }
 
 #[tauri::command]

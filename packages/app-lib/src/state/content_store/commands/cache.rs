@@ -163,6 +163,14 @@ impl ContentStore {
         purge_unused: bool,
     ) -> crate::Result<u64> {
         let _exclusive = self.cleanup_lock.try_write().map_err(|_| ErrorKind::ContentStoreError("the shared store is busy; try cleanup again after content operations finish".into()))?;
+        if state.directories.is_external_shared_dir() {
+            if purge_unused {
+                bail!(ErrorKind::ContentStoreError(
+                    "Shared cache cleanup is disabled while linked to an external launcher directory to protect its instances.".into(),
+                ));
+            }
+            return Ok(0);
+        }
         if catalog::setting(&self.pool, "store_layout_version")
             .await?
             .as_deref()

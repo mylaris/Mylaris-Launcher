@@ -64,6 +64,11 @@ export default new createRouter({
 			},
 		},
 		{
+			path: '/curseforge/:projectType?',
+			name: 'CurseForge',
+			component: () => import('@/pages/CurseForge.vue'),
+		},
+		{
 			path: '/skins',
 			name: 'Skin selector',
 			component: () => import('@/pages/Skins.vue'),

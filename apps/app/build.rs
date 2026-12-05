@@ -339,6 +339,9 @@ fn main() {
                         "store_set_cache_limit",
                         "cancel_directory_change",
                         "default_app_directory",
+                        "detect_original_launcher",
+                        "link_original_launcher",
+                        "unlink_original_launcher",
                     ])
                     .default_permission(
                         DefaultPermissionRule::AllowAllCommands,
@@ -491,6 +494,42 @@ fn main() {
                         "get_server_status",
                         "start_join_singleplayer_world",
                         "start_join_server",
+                    ])
+                    .default_permission(
+                        DefaultPermissionRule::AllowAllCommands,
+                    ),
+            )
+            .plugin(
+                "themes",
+                InlinedPlugin::new()
+                    .commands(&[
+                        "themes_get_dir",
+                        "themes_list",
+                        "themes_save",
+                        "themes_delete",
+                        "themes_fetch_url",
+                        "themes_open_dir",
+                    ])
+                    .default_permission(
+                        DefaultPermissionRule::AllowAllCommands,
+                    ),
+            )
+            .plugin(
+                "curseforge",
+                InlinedPlugin::new()
+                    .commands(&[
+                        "cf_get_api_key_status",
+                        "cf_set_api_key",
+                        "cf_search",
+                        "cf_get_categories",
+                        "cf_get_mod",
+                        "cf_get_mod_description",
+                        "cf_get_mod_files",
+                        "cf_install_mod_file",
+                        "cf_install_modpack",
+                        "cf_install_mod_to_new_instance",
+                        "cf_create_desktop_shortcut",
+                        "cf_claim_blocked_from_downloads",
                     ])
                     .default_permission(
                         DefaultPermissionRule::AllowAllCommands,

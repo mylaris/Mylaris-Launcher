@@ -109,6 +109,15 @@ export function provideAppearanceSettings(
 	const sidebarPreferences = options.sidebarPreferences
 
 	async function syncThemePreference(theme: AppearanceThemeSelection): Promise<void> {
+		if (
+			theme !== 'system' &&
+			theme !== 'dark' &&
+			theme !== 'light' &&
+			theme !== 'oled' &&
+			theme !== 'retro'
+		) {
+			return
+		}
 		await options.updatePreferences({
 			appearance:
 				theme === 'system'

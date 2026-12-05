@@ -325,7 +325,7 @@ const messages = defineMessages({
 	},
 	appVersion: {
 		id: 'app.settings.app-version',
-		defaultMessage: 'Modrinth App {version}',
+		defaultMessage: 'Mylaris Launcher {version}',
 	},
 	macos: {
 		id: 'app.settings.operating-system.macos',
@@ -374,8 +374,8 @@ const messages = defineMessages({
 						:disabled="developerModeMutation.isPending.value"
 						class="p-0 m-0 bg-transparent border-none cursor-pointer button-animation"
 						:class="{
-							'text-brand': appSettings.devMode,
-							'text-secondary': !appSettings.devMode,
+							'text-brand opacity-100': appSettings.devMode,
+							'text-brand opacity-80 hover:opacity-100': !appSettings.devMode,
 						}"
 						@click="devModeCount"
 					>
@@ -383,7 +383,7 @@ const messages = defineMessages({
 					</button>
 					<div v-if="appInfo" class="max-w-[200px]">
 						<p class="m-0">
-							{{ formatMessage(messages.appVersion, { version: appInfo.version }) }}
+							Mylaris Launcher {{ appInfo.version }}
 						</p>
 						<p class="m-0">
 							<span v-if="appInfo.osPlatform === 'macos'">{{ formatMessage(messages.macos) }}</span>

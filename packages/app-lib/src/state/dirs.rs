@@ -64,6 +64,14 @@ impl DirectoryInfo {
         })
     }
 
+    pub fn is_external_shared_dir(&self) -> bool {
+        let settings_root = crate::util::io::canonicalize(&self.settings_dir)
+            .unwrap_or_else(|_| self.settings_dir.clone());
+        let config_root = crate::util::io::canonicalize(&self.config_dir)
+            .unwrap_or_else(|_| self.config_dir.clone());
+        settings_root != config_root && self.config_dir.join("app.db").exists()
+    }
+
     pub fn store_dir(&self) -> PathBuf {
         self.config_dir.join(STORE_FOLDER_NAME)
     }
@@ -258,7 +266,8 @@ impl DirectoryInfo {
                 })
                 .transpose()?;
         let settings_root = fs::canonicalize(&initial).await?;
-        let mut locked_roots = std::collections::HashSet::from([settings_root]);
+        let mut locked_roots =
+            std::collections::HashSet::from([settings_root.clone()]);
         let mut move_locks = Vec::new();
         let pending_roots = pending_move
             .as_ref()
@@ -277,8 +286,19 @@ impl DirectoryInfo {
                 );
             }
         }
+        let previous_is_external = previous.as_ref().is_some_and(|prev| {
+            previous_root
+                .as_ref()
+                .is_some_and(|root| root != &settings_root)
+                && prev.join("app.db").exists()
+        });
+        let destination_is_external = destination_root != settings_root
+            && destination.join("app.db").exists();
+        let skip_physical_move = previous_is_external || destination_is_external;
+
         if let Some(previous) = &previous
             && moving
+            && !skip_physical_move
         {
             move_app_directory::move_app_directory(
                 previous,
@@ -291,11 +311,15 @@ impl DirectoryInfo {
             move_app_directory::resume_completed_move(&destination, pool)
                 .await?;
         }
-        settings.custom_dir = Some(destination.to_string_lossy().into_owned());
+        let destination_clean = crate::util::io::canonicalize(&destination)
+            .unwrap_or_else(|_| destination.clone());
+        settings.custom_dir =
+            Some(destination_clean.to_string_lossy().into_owned());
         settings.prev_custom_dir.clone_from(&settings.custom_dir);
         settings.update(pool).await?;
         if let Some(previous) = &previous
             && moving
+            && !skip_physical_move
         {
             move_app_directory::finish_app_directory_move(
                 previous,
