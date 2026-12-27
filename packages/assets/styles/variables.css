@@ -209,6 +209,11 @@ html {
 .dark-mode,
 .retro-mode,
 .oled-mode,
+.pastel-purple-mode,
+.catppuccin-mocha-mode,
+.dracula-mode,
+.nord-mode,
+.rose-pine-mode,
 .dark,
 :root[data-theme='dark'] {
 	--surface-1: #16181c;
@@ -447,7 +452,6 @@ html {
 }
 
 .pastel-purple-mode {
-	@extend .dark-mode;
 	--surface-1: #120f1a;
 	--surface-1-5: #161220;
 	--surface-2: #1a1626;
@@ -492,7 +496,6 @@ html {
 }
 
 .catppuccin-mocha-mode {
-	@extend .dark-mode;
 	--surface-1: #181825;
 	--surface-1-5: #1b1b2a;
 	--surface-2: #1e1e2e;
@@ -537,7 +540,6 @@ html {
 }
 
 .dracula-mode {
-	@extend .dark-mode;
 	--surface-1: #191a21;
 	--surface-1-5: #1e1f29;
 	--surface-2: #21222c;
@@ -582,7 +584,6 @@ html {
 }
 
 .nord-mode {
-	@extend .dark-mode;
 	--surface-1: #242933;
 	--surface-1-5: #292e39;
 	--surface-2: #2e3440;
@@ -627,7 +628,6 @@ html {
 }
 
 .rose-pine-mode {
-	@extend .dark-mode;
 	--surface-1: #191724;
 	--surface-1-5: #1c1a29;
 	--surface-2: #1f1d2e;

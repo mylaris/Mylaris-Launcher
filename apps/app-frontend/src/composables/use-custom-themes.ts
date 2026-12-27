@@ -32,9 +32,46 @@ export interface OnlineThemeEntry {
 
 const ENABLED_THEMES_KEY = 'mylaris-enabled-themes'
 const ONLINE_THEMES_KEY = 'mylaris-online-theme-urls'
+const ONLINE_THEMES_CACHE_KEY = 'mylaris-online-theme-cache'
+const ONLINE_THEMES_CACHE_MAX_BYTES = 512 * 1024
 const QUICK_CSS_KEY = 'mylaris-quick-css'
 const ACCENT_OVERRIDE_KEY = 'mylaris-accent-override'
 const RADIUS_SCALE_KEY = 'mylaris-radius-scale'
+
+function readOnlineThemeCache(): Record<string, string> {
+	try {
+		const raw = window.localStorage.getItem(ONLINE_THEMES_CACHE_KEY)
+		if (!raw) return {}
+		const parsed = JSON.parse(raw)
+		if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
+		const out: Record<string, string> = {}
+		for (const [k, v] of Object.entries(parsed)) {
+			if (typeof v === 'string') out[k] = v
+		}
+		return out
+	} catch {
+		return {}
+	}
+}
+
+function writeOnlineThemeCache(entries: OnlineThemeEntry[]): void {
+	const payload: Record<string, string> = {}
+	for (const entry of entries) {
+		if (!entry.error && entry.content) {
+			payload[entry.url] = entry.content
+		}
+	}
+	try {
+		const serialized = JSON.stringify(payload)
+		if (serialized.length <= ONLINE_THEMES_CACHE_MAX_BYTES) {
+			window.localStorage.setItem(ONLINE_THEMES_CACHE_KEY, serialized)
+		} else {
+			window.localStorage.removeItem(ONLINE_THEMES_CACHE_KEY)
+		}
+	} catch {
+		// storage blocked or full
+	}
+}
 
 function readJsonArray(key: string): string[] {
 	try {
@@ -322,6 +359,7 @@ async function reloadOnlineThemes(urlsOverride?: string[]): Promise<void> {
 	const urls = onlineUrls.value
 	if (urls.length === 0) {
 		onlineThemes.value = []
+		writeOnlineThemeCache([])
 		applyOnlineThemeStyles()
 		return
 	}
@@ -354,6 +392,7 @@ async function reloadOnlineThemes(urlsOverride?: string[]): Promise<void> {
 			}),
 		)
 		onlineThemes.value = results
+		writeOnlineThemeCache(results)
 		applyOnlineThemeStyles()
 	} finally {
 		onlineLoading.value = false
@@ -363,6 +402,24 @@ async function reloadOnlineThemes(urlsOverride?: string[]): Promise<void> {
 async function initCustomThemes(): Promise<void> {
 	if (initialized.value) return
 	initialized.value = true
+	if (onlineUrls.value.length > 0) {
+		const cache = readOnlineThemeCache()
+		const cachedEntries: OnlineThemeEntry[] = []
+		for (const url of onlineUrls.value) {
+			const content = cache[url]
+			if (!content) continue
+			const fallbackName = url.split('/').pop() || 'Online Theme'
+			cachedEntries.push({
+				url,
+				content,
+				meta: parseThemeMetadata(content, fallbackName),
+			})
+		}
+		if (cachedEntries.length > 0) {
+			onlineThemes.value = cachedEntries
+			applyOnlineThemeStyles()
+		}
+	}
 	try {
 		await refreshLocalThemes()
 	} catch (error) {

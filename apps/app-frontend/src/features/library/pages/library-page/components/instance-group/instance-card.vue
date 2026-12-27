@@ -3,8 +3,7 @@ import { PointerActivationConstraints } from '@dnd-kit/dom'
 import { KeyboardSensor, PointerSensor, useDraggable } from '@dnd-kit/vue'
 import { DownloadIcon, PlayIcon, SpinnerIcon, StopCircleIcon } from '@modrinth/assets'
 import { defineMessages, IconButton, injectNotificationManager, useVIntl } from '@modrinth/ui'
-import { useEventListener } from '@vueuse/core'
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 
 import { type InstanceCard, useInstanceActions } from '@/features/instances/use-instance-actions'
 import { libraryInstanceMessages } from '@/features/library/messages'
@@ -104,19 +103,35 @@ const toggleSelection = (event?: MouseEvent) => {
 	emit('toggle-selection', event?.shiftKey ?? false)
 }
 
-const handlePointerDown = (event: PointerEvent) => {
-	isPrimaryPointerDown.value =
-		event.button === 0 &&
-		!(event.target instanceof Element && event.target.closest('.selection-button'))
+let pointerListenersAttached = false
+
+const detachPointerListeners = () => {
+	if (!pointerListenersAttached) return
+	pointerListenersAttached = false
+	window.removeEventListener('pointerup', resetPrimaryPointer)
+	window.removeEventListener('pointercancel', resetPrimaryPointer)
+	window.removeEventListener('blur', resetPrimaryPointer)
 }
 
 const resetPrimaryPointer = () => {
 	isPrimaryPointerDown.value = false
+	detachPointerListeners()
 }
 
-useEventListener(window, 'pointerup', resetPrimaryPointer)
-useEventListener(window, 'pointercancel', resetPrimaryPointer)
-useEventListener(window, 'blur', resetPrimaryPointer)
+const handlePointerDown = (event: PointerEvent) => {
+	const primary =
+		event.button === 0 &&
+		!(event.target instanceof Element && event.target.closest('.selection-button'))
+	isPrimaryPointerDown.value = primary
+	if (primary && !pointerListenersAttached) {
+		pointerListenersAttached = true
+		window.addEventListener('pointerup', resetPrimaryPointer, { once: true })
+		window.addEventListener('pointercancel', resetPrimaryPointer, { once: true })
+		window.addEventListener('blur', resetPrimaryPointer, { once: true })
+	}
+}
+
+onBeforeUnmount(detachPointerListeners)
 
 const activateCard = (event: MouseEvent) => {
 	if (isLibraryInstanceSelectionActive.value || event.shiftKey) {

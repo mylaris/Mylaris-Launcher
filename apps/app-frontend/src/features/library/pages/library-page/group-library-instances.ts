@@ -1,5 +1,3 @@
-import dayjs from 'dayjs'
-
 import {
 	isOwnedByOthers,
 	isSharedLibraryInstance,
@@ -56,10 +54,14 @@ export function matchesLibraryFilters(
 }
 
 const getTimestamp = (instance: LibraryInstance, key: 'last_played' | 'created' | 'modified') => {
-	if (isUninstalledSharedInstance(instance)) {
-		return dayjs(key === 'last_played' ? (instance.last_played ?? 0) : 0)
-	}
-	return dayjs(instance[key] ?? 0)
+	const raw = isUninstalledSharedInstance(instance)
+		? key === 'last_played'
+			? instance.last_played
+			: null
+		: instance[key]
+	if (!raw) return 0
+	const parsed = Date.parse(raw)
+	return Number.isNaN(parsed) ? 0 : parsed
 }
 
 const getTimePlayed = (instance: LibraryInstance) =>
@@ -123,10 +125,10 @@ export function groupLibraryInstances({
 			Loader: (a, b) => formatLoaderName(a.loader).localeCompare(formatLoaderName(b.loader)),
 			'Game version': (a, b) =>
 				a.game_version.localeCompare(b.game_version, undefined, { numeric: true }),
-			'Last played': (a, b) => getTimestamp(a, 'last_played').diff(getTimestamp(b, 'last_played')),
+			'Last played': (a, b) => getTimestamp(a, 'last_played') - getTimestamp(b, 'last_played'),
 			'Hours played': (a, b) => getTimePlayed(a) - getTimePlayed(b),
-			'Date created': (a, b) => getTimestamp(a, 'created').diff(getTimestamp(b, 'created')),
-			'Date modified': (a, b) => getTimestamp(a, 'modified').diff(getTimestamp(b, 'modified')),
+			'Date created': (a, b) => getTimestamp(a, 'created') - getTimestamp(b, 'created'),
+			'Date modified': (a, b) => getTimestamp(a, 'modified') - getTimestamp(b, 'modified'),
 		}
 	const compare = compareInstances[sort.field]
 	const sign = sort.direction === 'asc' ? 1 : -1

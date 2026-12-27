@@ -39,13 +39,16 @@ const MAX_SEARCH_OFFSET_PLUS_LIMIT: u32 = 10_000;
 
 const CONFIG_FILE_NAME: &str = "mylaris_config.json";
 const CF_LINK_FILE_NAME: &str = "mylaris_cf_link.json";
-const MAX_MODPACK_FILE_CONCURRENCY: usize = 4;
 const CATEGORIES_CACHE_TTL: Duration = Duration::from_secs(30 * 60);
+const KEY_VALIDATION_CACHE_TTL: Duration = Duration::from_secs(10 * 60);
+const SHA1_BLOCKING_THRESHOLD_BYTES: usize = 256 * 1024;
 
 static CONFIG_CACHE: OnceLock<tokio::sync::RwLock<Option<MylarisConfig>>> = OnceLock::new();
 static CATEGORIES_CACHE: OnceLock<
     tokio::sync::RwLock<HashMap<u32, (Instant, Vec<CfCategory>)>>,
 > = OnceLock::new();
+static VALIDATED_KEY_CACHE: OnceLock<tokio::sync::RwLock<Option<(String, Instant)>>> =
+    OnceLock::new();
 
 fn config_cache() -> &'static tokio::sync::RwLock<Option<MylarisConfig>> {
     CONFIG_CACHE.get_or_init(|| tokio::sync::RwLock::new(None))
@@ -54,6 +57,14 @@ fn config_cache() -> &'static tokio::sync::RwLock<Option<MylarisConfig>> {
 fn categories_cache()
 -> &'static tokio::sync::RwLock<HashMap<u32, (Instant, Vec<CfCategory>)>> {
     CATEGORIES_CACHE.get_or_init(|| tokio::sync::RwLock::new(HashMap::new()))
+}
+
+fn validated_key_cache() -> &'static tokio::sync::RwLock<Option<(String, Instant)>> {
+    VALIDATED_KEY_CACHE.get_or_init(|| tokio::sync::RwLock::new(None))
+}
+
+fn api_key_fingerprint(api_key: &str) -> String {
+    sha1_smol::Sha1::from(api_key.as_bytes()).hexdigest()
 }
 
 #[derive(Serialize, Deserialize, Default, Clone, Debug)]
@@ -515,6 +526,7 @@ async fn check_api_key_online(api_key: &str) -> ApiKeyValidation {
 }
 
 async fn clear_stored_api_key() -> crate::Result<()> {
+    *validated_key_cache().write().await = None;
     let mut config = load_config().await?;
     if config.curseforge_api_key.is_some() {
         config.curseforge_api_key = None;
@@ -534,10 +546,31 @@ async fn resolve_api_key(
         .filter(|k| !k.is_empty())
     {
         if validate_stored {
-            if let ApiKeyValidation::Rejected(_) = check_api_key_online(&key).await {
-                clear_stored_api_key().await?;
-            } else {
+            let fingerprint = api_key_fingerprint(&key);
+            let is_cached_valid = validated_key_cache()
+                .read()
+                .await
+                .as_ref()
+                .is_some_and(|(fp, checked_at)| {
+                    *fp == fingerprint
+                        && checked_at.elapsed() < KEY_VALIDATION_CACHE_TTL
+                });
+            if is_cached_valid {
                 return Ok((Some(key), "settings"));
+            }
+
+            match check_api_key_online(&key).await {
+                ApiKeyValidation::Valid => {
+                    *validated_key_cache().write().await =
+                        Some((fingerprint, Instant::now()));
+                    return Ok((Some(key), "settings"));
+                }
+                ApiKeyValidation::Rejected(_) => {
+                    clear_stored_api_key().await?;
+                }
+                ApiKeyValidation::Transient(_) => {
+                    return Ok((Some(key), "settings"));
+                }
             }
         } else {
             return Ok((Some(key), "settings"));
@@ -592,7 +625,10 @@ pub async fn set_api_key(api_key: Option<String>) -> crate::Result<CfKeyStatus> 
     };
 
     match check_api_key_online(&key).await {
-        ApiKeyValidation::Valid => {}
+        ApiKeyValidation::Valid => {
+            *validated_key_cache().write().await =
+                Some((api_key_fingerprint(&key), Instant::now()));
+        }
         ApiKeyValidation::Rejected(msg) | ApiKeyValidation::Transient(msg) => {
             return Err(ErrorKind::InputError(msg).into());
         }
@@ -948,6 +984,36 @@ fn cf_file_sha1(file: &CfFile) -> Option<String> {
         .filter(|h| h.len() == 40 && h.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
+async fn sha1_hex_async(bytes: Bytes) -> String {
+    if bytes.len() > SHA1_BLOCKING_THRESHOLD_BYTES {
+        tokio::task::spawn_blocking(move || {
+            sha1_smol::Sha1::from(&bytes[..]).hexdigest()
+        })
+        .await
+        .unwrap_or_default()
+    } else {
+        sha1_smol::Sha1::from(&bytes[..]).hexdigest()
+    }
+}
+
+async fn verify_sha1_if_present_async(
+    file: &CfFile,
+    bytes: Bytes,
+) -> crate::Result<()> {
+    if let Some(expected) = cf_file_sha1(file) {
+        let actual = sha1_hex_async(bytes).await;
+        if !actual.eq_ignore_ascii_case(&expected) {
+            return Err(ErrorKind::InputError(format!(
+                "Downloaded file {} failed SHA1 verification",
+                file.file_name
+            ))
+            .into());
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
 fn verify_sha1_if_present(file: &CfFile, bytes: &[u8]) -> crate::Result<()> {
     if let Some(expected) = cf_file_sha1(file) {
         let actual = sha1_smol::Sha1::from(bytes).hexdigest();
@@ -1155,7 +1221,7 @@ async fn download_cf_or_modrinth_mirror(
 ) -> crate::Result<Result<(Bytes, bool), CfBlockedFile>> {
     if let Some(url) = file.download_url.as_deref() {
         let bytes = download_bytes(url).await?;
-        verify_sha1_if_present(file, &bytes)?;
+        verify_sha1_if_present_async(file, bytes.clone()).await?;
         return Ok(Ok((bytes, false)));
     }
 
@@ -1163,7 +1229,7 @@ async fn download_cf_or_modrinth_mirror(
         let map = lookup_modrinth_urls_by_sha1(&[sha1.clone()]).await;
         if let Some(modrinth_url) = map.get(&sha1)
             && let Ok(bytes) = download_bytes(modrinth_url).await
-            && verify_sha1_if_present(file, &bytes).is_ok()
+            && verify_sha1_if_present_async(file, bytes.clone()).await.is_ok()
         {
             return Ok(Ok((bytes, true)));
         }
@@ -1855,7 +1921,7 @@ async fn download_and_parse_modpack_zip(
     };
 
     let zip_bytes = download_bytes(&pack_download_url).await?;
-    verify_sha1_if_present(&pack_file, &zip_bytes)?;
+    verify_sha1_if_present_async(&pack_file, zip_bytes.clone()).await?;
     let zip_bytes_clone = zip_bytes.clone();
     let manifest = tokio::task::spawn_blocking(move || {
         read_manifest_from_zip_sync(&zip_bytes_clone)
@@ -1864,44 +1930,61 @@ async fn download_and_parse_modpack_zip(
     Ok((pack_file, zip_bytes, manifest))
 }
 
-async fn find_matching_existing_file(
+async fn index_existing_instance_files(
     instance_dir: &Path,
+) -> HashMap<String, Vec<(String, PathBuf, u64)>> {
+    let mut index: HashMap<String, Vec<(String, PathBuf, u64)>> = HashMap::new();
+    for folder in ["mods", "resourcepacks", "shaderpacks"] {
+        let dir = instance_dir.join(folder);
+        let Ok(mut entries) = tokio::fs::read_dir(&dir).await else {
+            continue;
+        };
+        while let Ok(Some(entry)) = entries.next_entry().await {
+            let Ok(meta) = entry.metadata().await else {
+                continue;
+            };
+            if !meta.is_file() {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().to_string();
+            let lower = name.to_ascii_lowercase();
+            let entry_val = (format!("{folder}/{name}"), entry.path(), meta.len());
+            index.entry(lower).or_default().push(entry_val);
+        }
+    }
+    index
+}
+
+async fn find_matching_existing_file_indexed(
+    index: &HashMap<String, Vec<(String, PathBuf, u64)>>,
     cf_file: &CfFile,
 ) -> Option<String> {
     if !path_util::is_safe_file_name(&cf_file.file_name) {
         return None;
     }
     let expected_sha1 = cf_file_sha1(cf_file);
-    let candidates = [
-        ("mods", cf_file.file_name.clone()),
-        ("mods", format!("{}.disabled", cf_file.file_name)),
-        ("resourcepacks", cf_file.file_name.clone()),
-        ("resourcepacks", format!("{}.disabled", cf_file.file_name)),
-        ("shaderpacks", cf_file.file_name.clone()),
-        ("shaderpacks", format!("{}.disabled", cf_file.file_name)),
-    ];
+    let lower = cf_file.file_name.to_ascii_lowercase();
+    let disabled_lower = format!("{lower}.disabled");
 
-    for (folder, name) in candidates {
-        let full = instance_dir.join(folder).join(&name);
-        let Ok(meta) = tokio::fs::metadata(&full).await else {
+    for key in [lower.as_str(), disabled_lower.as_str()] {
+        let Some(matches) = index.get(key) else {
             continue;
         };
-        if !meta.is_file() {
-            continue;
-        }
-        if cf_file.file_length > 0 && meta.len() != cf_file.file_length {
-            continue;
-        }
-        if let Some(ref sha1) = expected_sha1 {
-            let Ok(bytes) = tokio::fs::read(&full).await else {
+        for (rel_path, full_path, len) in matches {
+            if cf_file.file_length > 0 && *len != cf_file.file_length {
                 continue;
-            };
-            let actual = sha1_smol::Sha1::from(&bytes).hexdigest();
-            if actual.eq_ignore_ascii_case(sha1) {
-                return Some(format!("{folder}/{name}"));
             }
-        } else if cf_file.file_length > 0 {
-            return Some(format!("{folder}/{name}"));
+            if let Some(ref sha1) = expected_sha1 {
+                let Ok(bytes) = tokio::fs::read(full_path).await else {
+                    continue;
+                };
+                let actual = sha1_hex_async(Bytes::from(bytes)).await;
+                if actual.eq_ignore_ascii_case(sha1) {
+                    return Some(rel_path.clone());
+                }
+            } else if cf_file.file_length > 0 {
+                return Some(rel_path.clone());
+            }
         }
     }
     None
@@ -1953,72 +2036,98 @@ async fn install_manifest_files_to_instance(
 
     let mut skipped_files: usize = 0;
     let mut managed_files: Vec<String> = Vec::new();
-    let mut pending_entries: Vec<CfPackManifestFile> =
-        Vec::with_capacity(required_files.len());
+    let pending_entries: Vec<CfPackManifestFile> =
+        if let Some(existing_dir) = existing_instance_dir {
+            let existing_index = index_existing_instance_files(existing_dir).await;
+            let checks = futures::stream::iter(required_files.into_iter().map(
+                |entry| {
+                    let cf_file = files_by_id.get(&entry.file_id);
+                    let existing_index = &existing_index;
+                    async move {
+                        if let Some(cf_file) = cf_file
+                            && let Some(rel_path) =
+                                find_matching_existing_file_indexed(
+                                    existing_index,
+                                    cf_file,
+                                )
+                                .await
+                        {
+                            (entry, Some(rel_path))
+                        } else {
+                            (entry, None)
+                        }
+                    }
+                },
+            ))
+            .buffer_unordered(8)
+            .collect::<Vec<_>>()
+            .await;
 
-    for entry in required_files {
-        if let Some(existing_dir) = existing_instance_dir
-            && let Some(cf_file) = files_by_id.get(&entry.file_id)
-            && let Some(rel_path) =
-                find_matching_existing_file(existing_dir, cf_file).await
-        {
-            managed_files.push(rel_path);
-            skipped_files += 1;
-            continue;
-        }
-        pending_entries.push(entry);
-    }
+            let mut pending = Vec::with_capacity(checks.len());
+            for (entry, matched) in checks {
+                if let Some(rel_path) = matched {
+                    managed_files.push(rel_path);
+                    skipped_files += 1;
+                } else {
+                    pending.push(entry);
+                }
+            }
+            pending
+        } else {
+            required_files
+        };
 
     let mut project_ids_to_lookup: Vec<u64> = Vec::new();
     let mut seen_projects = HashSet::new();
-    for entry in &pending_entries {
-        if let Some(f) = files_by_id.get(&entry.file_id)
-            && f.download_url.is_none()
-            && seen_projects.insert(entry.project_id)
-        {
-            project_ids_to_lookup.push(entry.project_id);
-        }
-    }
-
-    let mut mods_by_id: HashMap<u64, CfMod> = HashMap::new();
-    if !project_ids_to_lookup.is_empty() {
-        let url = format!("{CURSEFORGE_API_BASE}/v1/mods");
-        for chunk in project_ids_to_lookup.chunks(200) {
-            let body = serde_json::json!({ "modIds": chunk });
-            if let Ok(resp) = REQWEST_CLIENT
-                .post(&url)
-                .header("x-api-key", api_key)
-                .header("Accept", "application/json")
-                .json(&body)
-                .send()
-                .await
-                && resp.status().is_success()
-                && let Ok(wrapper) = resp.json::<serde_json::Value>().await
-                && let Some(arr) =
-                    wrapper.get("data").and_then(|d| d.as_array())
-            {
-                for item in arr {
-                    if let Ok(m) =
-                        serde_json::from_value::<CfMod>(item.clone())
-                    {
-                        mods_by_id.insert(m.id, m);
-                    }
-                }
-            }
-        }
-    }
-
     let mut missing_hashes: Vec<String> = Vec::new();
     for entry in &pending_entries {
         if let Some(f) = files_by_id.get(&entry.file_id)
             && f.download_url.is_none()
-            && let Some(sha1) = cf_file_sha1(f)
         {
-            missing_hashes.push(sha1);
+            if seen_projects.insert(entry.project_id) {
+                project_ids_to_lookup.push(entry.project_id);
+            }
+            if let Some(sha1) = cf_file_sha1(f) {
+                missing_hashes.push(sha1);
+            }
         }
     }
-    let modrinth_mirror_urls =
-        lookup_modrinth_urls_by_sha1(&missing_hashes).await;
+
+    let lookup_mods_fut = async {
+        let mut mods_by_id: HashMap<u64, CfMod> = HashMap::new();
+        if !project_ids_to_lookup.is_empty() {
+            let url = format!("{CURSEFORGE_API_BASE}/v1/mods");
+            for chunk in project_ids_to_lookup.chunks(200) {
+                let body = serde_json::json!({ "modIds": chunk });
+                if let Ok(resp) = REQWEST_CLIENT
+                    .post(&url)
+                    .header("x-api-key", api_key)
+                    .header("Accept", "application/json")
+                    .json(&body)
+                    .send()
+                    .await
+                    && resp.status().is_success()
+                    && let Ok(wrapper) = resp.json::<serde_json::Value>().await
+                    && let Some(arr) =
+                        wrapper.get("data").and_then(|d| d.as_array())
+                {
+                    for item in arr {
+                        if let Ok(m) =
+                            serde_json::from_value::<CfMod>(item.clone())
+                        {
+                            mods_by_id.insert(m.id, m);
+                        }
+                    }
+                }
+            }
+        }
+        mods_by_id
+    };
+
+    let (mods_by_id, modrinth_mirror_urls) = tokio::join!(
+        lookup_mods_fut,
+        lookup_modrinth_urls_by_sha1(&missing_hashes),
+    );
 
     let mut blocked_files = Vec::new();
     let mut downloadable: Vec<(CfFile, CfBlockedFile)> = Vec::new();
@@ -2082,6 +2191,12 @@ async fn install_manifest_files_to_instance(
     let title_ref = progress.title;
     let icon_ref = progress.icon_url;
 
+    let concurrency = crate::state::Settings::get(&state.pool)
+        .await
+        .ok()
+        .map(|s| s.max_concurrent_downloads.clamp(4, 12))
+        .unwrap_or(8);
+
     let download_results = futures::stream::iter(
         downloadable.into_iter().map(|(cf_file, blocked_fallback)| {
             let completed = Arc::clone(&completed);
@@ -2094,7 +2209,10 @@ async fn install_manifest_files_to_instance(
                         Ok(b) => b,
                         Err(_) => return Err(blocked_fallback),
                     };
-                    if verify_sha1_if_present(&cf_file, &bytes).is_err() {
+                    if verify_sha1_if_present_async(&cf_file, bytes.clone())
+                        .await
+                        .is_err()
+                    {
                         return Err(blocked_fallback);
                     }
                     match add_bytes_to_instance(
@@ -2129,7 +2247,7 @@ async fn install_manifest_files_to_instance(
             }
         }),
     )
-    .buffer_unordered(MAX_MODPACK_FILE_CONCURRENCY)
+    .buffer_unordered(concurrency)
     .collect::<Vec<_>>()
     .await;
 
@@ -3425,7 +3543,7 @@ pub async fn claim_blocked_from_downloads(
 
     for item in &pending {
         let expected_lower = item.file_name.to_ascii_lowercase();
-        let mut matched_path: Option<(PathBuf, Vec<u8>)> = None;
+        let mut matched_path: Option<(PathBuf, Bytes)> = None;
 
         // Pass 1: check filename match candidates first.
         for (cand_path, cand_lower, _) in &ready_candidates {
@@ -3441,13 +3559,14 @@ pub async fn claim_blocked_from_downloads(
             if bytes.is_empty() {
                 continue;
             }
+            let buf = Bytes::from(bytes);
             if let Some(expected_sha1) = item.sha1.as_deref() {
-                let actual = sha1_smol::Sha1::from(&bytes).hexdigest();
+                let actual = sha1_hex_async(buf.clone()).await;
                 if !actual.eq_ignore_ascii_case(expected_sha1) {
                     continue;
                 }
             }
-            matched_path = Some((cand_path.clone(), bytes));
+            matched_path = Some((cand_path.clone(), buf));
             break;
         }
 
@@ -3464,17 +3583,18 @@ pub async fn claim_blocked_from_downloads(
                         && let Ok(bytes) = tokio::fs::read(cand_path).await
                         && !bytes.is_empty()
                     {
-                        matched_path = Some((cand_path.clone(), bytes));
+                        matched_path = Some((cand_path.clone(), Bytes::from(bytes)));
                         break;
                     }
                 } else if let Ok(bytes) = tokio::fs::read(cand_path).await
                     && !bytes.is_empty()
                 {
-                    let digest = sha1_smol::Sha1::from(&bytes).hexdigest();
+                    let buf = Bytes::from(bytes);
+                    let digest = sha1_hex_async(buf.clone()).await;
                     let is_match = digest.eq_ignore_ascii_case(expected_sha1);
                     sha1_cache.insert(cand_path.clone(), digest);
                     if is_match {
-                        matched_path = Some((cand_path.clone(), bytes));
+                        matched_path = Some((cand_path.clone(), buf));
                         break;
                     }
                 }
@@ -3485,7 +3605,7 @@ pub async fn claim_blocked_from_downloads(
             && add_bytes_to_instance(
                 instance_id,
                 &item.file_name,
-                Bytes::from(bytes),
+                bytes,
                 item.class_id,
                 &state,
             )

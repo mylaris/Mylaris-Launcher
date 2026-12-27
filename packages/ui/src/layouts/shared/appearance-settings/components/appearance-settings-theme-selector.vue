@@ -147,34 +147,12 @@ function getPreviewClass(option: T): string {
 		.label .theme-icon {
 			color: var(--color-text);
 		}
-
-		&.pastel-purple-mode {
-			@extend .pastel-purple-mode;
-		}
-
-		&.catppuccin-mocha-mode {
-			@extend .catppuccin-mocha-mode;
-		}
-
-		&.dracula-mode {
-			@extend .dracula-mode;
-		}
-
-		&.nord-mode {
-			@extend .nord-mode;
-		}
-
-		&.rose-pine-mode {
-			@extend .rose-pine-mode;
-		}
 	}
 
 	.preview {
 		background-color: var(--color-bg);
 		padding: 1.5rem;
 		outline: 2px solid transparent;
-		background-color: var(--surface-3);
-		border-color: var(--surface-4);
 		width: 100%;
 
 		.example-card {

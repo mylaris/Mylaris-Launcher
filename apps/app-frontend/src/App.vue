@@ -221,6 +221,7 @@ provideBreadcrumbManager(breadcrumbManager)
 let fullscreenAdsWindowHold = false
 
 async function handleFullscreenChange() {
+	if (!showAd.value && !adConsentAvailable.value) return
 	const fullscreen = document.fullscreenElement !== null
 	if (fullscreen === fullscreenAdsWindowHold) return
 
@@ -341,8 +342,12 @@ providePageContext({
 })
 provideModalBehavior({
 	noblur: computed(() => !appTheme.advancedRendering),
-	onShow: () => take_ads_window_hold(),
-	onHide: () => release_ads_window_hold(),
+	onShow: () => {
+		if (showAd.value || adConsentAvailable.value) return take_ads_window_hold()
+	},
+	onHide: () => {
+		if (showAd.value || adConsentAvailable.value) return release_ads_window_hold()
+	},
 })
 
 const creationIconEditorModal = ref(null)
@@ -485,10 +490,12 @@ onMounted(async () => {
 	}
 
 	await useCheckDisableMouseover()
-	try {
-		handleAdsConsentRequired(await should_show_ads_consent_popup())
-	} catch (error) {
-		handleError(error)
+	if (showAd.value || adConsentAvailable.value) {
+		try {
+			handleAdsConsentRequired(await should_show_ads_consent_popup())
+		} catch (error) {
+			handleError(error)
+		}
 	}
 
 	document.querySelector('body').addEventListener('click', handleClick)
@@ -497,7 +504,6 @@ onMounted(async () => {
 	document.addEventListener('fullscreenchange', handleFullscreenChange)
 
 	checkUpdates()
-	void checkModrinthUpstreamSync()
 })
 
 onUnmounted(async () => {
@@ -773,8 +779,15 @@ async function setupApp() {
 	appSettings.friendsRequestsCollapsed = friends_requests_collapsed
 	appSettings.devMode = developer_mode
 	await startupCredentials
+	queryClient.setQueryData(appSettingsKeys.all, settings)
 	stateInitialized.value = true
 	void customThemes.initCustomThemes()
+	if (upstreamSyncIntervalTimer !== null) {
+		clearTimeout(upstreamSyncIntervalTimer)
+	}
+	upstreamSyncIntervalTimer = setTimeout(() => {
+		void checkModrinthUpstreamSync()
+	}, 8000)
 	debugStartup('App state initialized')
 	await traceStartupStep('Render initialized app', nextTick)
 
@@ -1347,6 +1360,10 @@ watch(
 
 		if (showAds) {
 			await init_ads_window(true)
+			return
+		}
+
+		if (!showAds && !canManageConsent) {
 			return
 		}
 

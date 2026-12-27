@@ -18,7 +18,7 @@ const SCHEDULED_TASK_NAME: &str = "MylarisModrinthUpdateSync";
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-#[derive(Serialize, Deserialize, Debug, Clone)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct PersistedSyncState {
     pub auto_sync_enabled: bool,
@@ -293,10 +293,20 @@ fn build_status(
     }
 }
 
+async fn is_file_async(path: Option<&str>) -> bool {
+    let Some(raw) = path else {
+        return false;
+    };
+    tokio::fs::metadata(Path::new(raw))
+        .await
+        .is_ok_and(|meta| meta.is_file())
+}
+
 pub async fn get_modrinth_update_sync_status(
     check_online: bool,
 ) -> crate::Result<ModrinthSyncStatus> {
     let mut state = load_state().await;
+    let initial = state.clone();
 
     if state.synced_upstream_commit.is_none() {
         state.synced_upstream_commit = current_repo_head_short().await;
@@ -317,11 +327,8 @@ pub async fn get_modrinth_update_sync_status(
         state.last_checked_at = Some(chrono::Utc::now().to_rfc3339());
     }
 
-    let pending_binary_ready = state
-        .pending_binary_path
-        .as_deref()
-        .map(Path::new)
-        .is_some_and(Path::is_file);
+    let pending_binary_ready =
+        is_file_async(state.pending_binary_path.as_deref()).await;
 
     if state.status == "syncing" && !is_sync_lock_active().await && !pending_binary_ready {
         state.status = "up_to_date".to_string();
@@ -354,7 +361,9 @@ pub async fn get_modrinth_update_sync_status(
         }
     }
 
-    let _ = save_state(&state).await;
+    if state != initial {
+        let _ = save_state(&state).await;
+    }
 
     Ok(build_status(state, false, pending_binary_ready))
 }
@@ -364,11 +373,8 @@ pub async fn start_modrinth_update_sync(force: bool) -> crate::Result<ModrinthSy
     let mut state = load_state().await;
 
     if state.status == "syncing" && is_sync_lock_active().await {
-        let pending_ready = state
-            .pending_binary_path
-            .as_deref()
-            .map(Path::new)
-            .is_some_and(Path::is_file);
+        let pending_ready =
+            is_file_async(state.pending_binary_path.as_deref()).await;
         return Ok(build_status(state, false, pending_ready));
     }
 

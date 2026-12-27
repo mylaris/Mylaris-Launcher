@@ -66,6 +66,9 @@ impl DirectoryInfo {
     }
 
     pub fn is_external_shared_dir(&self) -> bool {
+        if self.settings_dir == self.config_dir {
+            return false;
+        }
         let settings_root = crate::util::io::canonicalize(&self.settings_dir)
             .unwrap_or_else(|_| self.settings_dir.clone());
         let config_root = crate::util::io::canonicalize(&self.config_dir)

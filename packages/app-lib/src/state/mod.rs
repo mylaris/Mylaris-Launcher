@@ -189,8 +189,9 @@ impl State {
             interval.set_missed_tick_behavior(
                 tokio::time::MissedTickBehavior::Skip,
             );
+            interval.tick().await;
+            tokio::time::sleep(std::time::Duration::from_secs(45)).await;
             loop {
-                interval.tick().await;
                 if let Err(error) =
                     crate::api::instance::synced_packs::migrate_store(state)
                         .await
@@ -209,17 +210,21 @@ impl State {
                         "Shared content cache cleanup deferred: {error}"
                     );
                 }
+                interval.tick().await;
             }
         });
 
         tokio::task::spawn(async move {
-            crate::api::original_launcher::sync_from_linked_original_on_startup(
-                state,
-            )
-            .await;
-            crate::api::original_launcher::spawn_original_launcher_sync_watcher(
-                Arc::clone(state),
-            );
+            let orig_state = Arc::clone(state);
+            tokio::task::spawn(async move {
+                crate::api::original_launcher::sync_from_linked_original_on_startup(
+                    &orig_state,
+                )
+                .await;
+                crate::api::original_launcher::spawn_original_launcher_sync_watcher(
+                    orig_state,
+                );
+            });
             crate::api::instance::start_game_locale_indexer(Arc::clone(state));
             let watcher_state = Arc::clone(state);
             tokio::task::spawn(async move {

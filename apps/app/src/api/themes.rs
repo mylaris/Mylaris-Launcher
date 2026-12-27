@@ -139,20 +139,32 @@ pub async fn themes_delete(file_name: String) -> Result<()> {
 
 #[tauri::command]
 pub async fn themes_fetch_url(url: String) -> Result<String> {
+    static THEMES_HTTP_CLIENT: std::sync::LazyLock<tauri_plugin_http::reqwest::Client> =
+        std::sync::LazyLock::new(|| {
+            tauri_plugin_http::reqwest::Client::builder()
+                .timeout(std::time::Duration::from_secs(15))
+                .build()
+                .unwrap_or_else(|_| tauri_plugin_http::reqwest::Client::new())
+        });
+
     let parsed = url::Url::parse(url.trim())?;
     if parsed.scheme() != "https" {
         return Err(anyhow::anyhow!("Only https:// theme links are supported").into());
     }
 
-    let client = tauri_plugin_http::reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(15))
-        .build()?;
-    let response = client
+    let response = THEMES_HTTP_CLIENT
         .get(parsed)
         .header("User-Agent", "MylarisLauncher (themes)")
         .send()
         .await?
         .error_for_status()?;
+
+    if response
+        .content_length()
+        .is_some_and(|len| len as usize > MAX_THEME_SIZE)
+    {
+        return Err(anyhow::anyhow!("Theme file is too large (max 2 MB)").into());
+    }
 
     let bytes = response.bytes().await?;
     if bytes.len() > MAX_THEME_SIZE {

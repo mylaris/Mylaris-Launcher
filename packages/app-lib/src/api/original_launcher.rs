@@ -22,6 +22,9 @@ const SYNC_CONFIG_FILE_NAME: &str = "original_instance_sync.json";
 const BACKGROUND_SYNC_INTERVAL_SECS: u64 = 10;
 
 static SYNC_MUTEX: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
+static SYNC_CONFIG_CACHE: LazyLock<
+    tokio::sync::RwLock<Option<(PathBuf, OriginalInstanceSyncConfig)>>,
+> = LazyLock::new(|| tokio::sync::RwLock::new(None));
 static WATCHER_STARTED: AtomicBool = AtomicBool::new(false);
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -232,11 +235,18 @@ fn sync_config_path(settings_dir: &Path) -> PathBuf {
 }
 
 async fn load_sync_config(settings_dir: &Path) -> OriginalInstanceSyncConfig {
+    if let Some((cached_dir, cached_cfg)) = SYNC_CONFIG_CACHE.read().await.as_ref()
+        && cached_dir == settings_dir
+    {
+        return cached_cfg.clone();
+    }
     let path = sync_config_path(settings_dir);
-    let Ok(bytes) = tokio::fs::read(&path).await else {
-        return OriginalInstanceSyncConfig::default();
+    let loaded = match tokio::fs::read(&path).await {
+        Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_default(),
+        Err(_) => OriginalInstanceSyncConfig::default(),
     };
-    serde_json::from_slice(&bytes).unwrap_or_default()
+    *SYNC_CONFIG_CACHE.write().await = Some((settings_dir.to_path_buf(), loaded.clone()));
+    loaded
 }
 
 async fn save_sync_config(
@@ -252,6 +262,7 @@ async fn save_sync_config(
         let _ = tokio::fs::remove_file(&path).await;
     }
     tokio::fs::rename(&tmp, &path).await?;
+    *SYNC_CONFIG_CACHE.write().await = Some((settings_dir.to_path_buf(), config.clone()));
     Ok(())
 }
 

@@ -15,7 +15,7 @@ import { injectMinecraftAccounts } from '@/features/minecraft-accounts/context'
 import { appSettingsKeys } from '@/helpers/settings'
 import { restartApp } from '@/helpers/utils.js'
 import i18n from '@/i18n.config'
-import { instanceKeys } from '@/pages/instance/query-options'
+import { instanceKeys } from '@/features/instances/queries'
 import {
 	detectOriginalLauncher,
 	getOriginalInstanceSyncStatus,

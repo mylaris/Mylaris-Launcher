@@ -17,9 +17,17 @@ export interface SyncPacksResult {
 export async function syncAllPacksAndImportCurseForge(): Promise<SyncPacksResult> {
 	const currentInstances = await listInstances()
 	let syncedCount = 0
-	for (const inst of currentInstances) {
-		await sync_content_files(inst.id)
-		syncedCount++
+	const concurrency = Math.min(4, currentInstances.length)
+	if (concurrency > 0) {
+		let nextIndex = 0
+		const workers = Array.from({ length: concurrency }, async () => {
+			while (nextIndex < currentInstances.length) {
+				const inst = currentInstances[nextIndex++]
+				await sync_content_files(inst.id)
+				syncedCount++
+			}
+		})
+		await Promise.all(workers)
 	}
 
 	let importedCount = 0

@@ -350,7 +350,7 @@ import {
 import { toError } from '@/helpers/errors'
 import type { GameInstance } from '@/helpers/types'
 import i18n from '@/i18n.config'
-import { instanceKeys } from '@/pages/instance/query-options'
+import { instanceKeys } from '@/features/instances/queries'
 
 const props = defineProps<{
 	instance: GameInstance

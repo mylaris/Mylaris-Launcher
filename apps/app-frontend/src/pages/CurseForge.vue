@@ -37,6 +37,7 @@ import {
 	injectNotificationManager,
 } from '@modrinth/ui'
 import { openUrl } from '@tauri-apps/plugin-opener'
+import { useQueryClient } from '@tanstack/vue-query'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
@@ -63,7 +64,7 @@ import {
 	cfSetApiKey,
 } from '@/helpers/curseforge'
 import { getCurseForgeCategoryIcon } from '@/helpers/curseforge-icons'
-import { list as listInstances } from '@/helpers/instance'
+import { instanceKeys, instanceListQueryOptions } from '@/features/instances/queries'
 import { syncAllPacksAndImportCurseForge } from '@/helpers/pack-sync'
 import { get_game_versions } from '@/helpers/tags'
 import type { GameInstance } from '@/helpers/types'
@@ -79,6 +80,7 @@ const CF_CONSOLE_URL = 'https://console.curseforge.com/#/api-keys'
 
 const route = useRoute()
 const router = useRouter()
+const queryClient = useQueryClient()
 const { addNotification } = injectNotificationManager()
 
 const isRu = computed(() => /^(ru|uk|be|kk)/i.test(i18n.global.locale.value))
@@ -868,10 +870,13 @@ function clearSidebarFilters() {
 	triggerNewSearch()
 }
 
-async function refreshInstancesList(preferredId?: string) {
+async function refreshInstancesList(preferredId?: string, force = false) {
 	refreshingInstances.value = true
 	try {
-		const list = await listInstances()
+		if (force) {
+			await queryClient.invalidateQueries({ queryKey: instanceKeys.list() })
+		}
+		const list = await queryClient.fetchQuery(instanceListQueryOptions())
 		instances.value = list
 
 		if (preferredId && list.some((item) => item.id === preferredId)) {
@@ -1091,7 +1096,7 @@ async function handleSyncPacks() {
 	syncingPacks.value = true
 	try {
 		const { syncedCount, importedCount } = await syncAllPacksAndImportCurseForge()
-		await refreshInstancesList()
+		await refreshInstancesList(undefined, true)
 
 		const summary = isRu.value
 			? importedCount > 0
@@ -1438,7 +1443,7 @@ async function installModProject(mod: CfMod, specificFileId?: number) {
 			})
 			const res = await cfInstallModpack(mod.id, targetFileId, targetPackName)
 			const extra = formatInstallExtra(res.installedDependencies, res.mirroredFromModrinth)
-			await refreshInstancesList(res.instanceId)
+			await refreshInstancesList(res.instanceId, true)
 
 			if (res.blockedFiles.length > 0) {
 				const summary = isRu.value
@@ -1468,7 +1473,8 @@ async function installModProject(mod: CfMod, specificFileId?: number) {
 				selectedGameVersions.value[0] ?? null,
 				currentType.value === 'mod' ? (selectedLoaders.value[0] ?? null) : null,
 			)
-			await refreshInstancesList(res.instanceId)
+			await refreshInstancesList(res.instanceId, true)
+
 			const extra = formatInstallExtra(res.installedDependencies, res.mirroredFromModrinth)
 			detailModalRef.value?.hide()
 
@@ -1757,7 +1763,7 @@ async function installModProject(mod: CfMod, specificFileId?: number) {
 					size="sm"
 					type="outlined"
 					:loading="refreshingInstances"
-					@click="refreshInstancesList()"
+					@click="refreshInstancesList(undefined, true)"
 				>
 					<RefreshCwIcon class="size-4" aria-hidden="true" />
 				</Button>
