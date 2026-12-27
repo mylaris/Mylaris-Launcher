@@ -43,6 +43,9 @@ const promotionPaddingStyle = computed(() =>
 		? { paddingBottom: `calc(1rem + ${upgradeHeight.value}px)` }
 		: { paddingBottom: '2.5rem' },
 )
+const promotionFadeStyle = computed(() =>
+	props.showAd ? { height: `calc(2rem + ${upgradeHeight.value}px)` } : undefined,
+)
 const { showTopFade, showBottomFade, checkScrollState } = useScrollIndicator(scrollViewport)
 
 let removeScrollbarListener: (() => void) | undefined
@@ -136,7 +139,7 @@ const messages = defineMessages({
 
 <template>
 	<div
-		class="app-sidebar mt-px relative flex h-[calc(100%-1px)] min-h-0 w-[300px] shrink-0 flex-col overflow-visible border-0 border-l-[1px] border-solid border-[--brand-gradient-border] before:pointer-events-none before:absolute before:inset-y-0 before:-left-8 before:w-8 before:content-['']"
+		class="app-sidebar mt-px relative flex h-[calc(100vh-var(--top-bar-height))] w-[--right-bar-width] shrink-0 flex-col overflow-visible border-0 border-l border-[--brand-gradient-border] before:pointer-events-none before:absolute before:inset-y-0 before:-left-8 before:w-8 before:content-['']"
 		:class="{
 			'before:shadow-[-15px_0_15px_-15px_rgba(0,0,0,0.1)_inset]': appTheme.advancedRendering,
 		}"
@@ -159,22 +162,22 @@ const messages = defineMessages({
 					class="sidebar-teleport-content empty:hidden"
 					:style="promotionPaddingStyle"
 				></div>
-				<div class="sidebar-default-content hidden" :class="{ 'sidebar-enabled': visible }">
-					<div
-						v-show="hasLoggedIntoMinecraft"
-						class="p-4 border-0 border-b-[1px] border-[--brand-gradient-border] border-solid"
-					>
-						<h3 class="text-base text-primary font-medium m-0">
-							{{ formatMessage(messages.playingAs) }}
-						</h3>
+				<div
+					class="sidebar-default-content hidden flex-col pb-2 pt-1"
+					:class="{ 'sidebar-enabled': visible }"
+				>
+					<section v-show="hasLoggedIntoMinecraft" class="px-4 py-2">
+						<div class="mb-2 flex h-6 items-center">
+							<h3 class="m-0 min-w-0 truncate text-base font-semibold text-contrast">
+								{{ formatMessage(messages.playingAs) }}
+							</h3>
+						</div>
 						<Suspense>
 							<AccountsCard ref="accounts" />
 						</Suspense>
-					</div>
-					<div
-						v-show="showFriendsList"
-						class="p-4 border-0 border-b-[1px] border-[--brand-gradient-border] border-solid"
-					>
+					</section>
+					<div v-show="hasLoggedIntoMinecraft" class="sidebar-divider" aria-hidden="true" />
+					<section v-show="showFriendsList" class="px-4 py-2">
 						<Suspense>
 							<FriendsList
 								ref="friends"
@@ -182,9 +185,10 @@ const messages = defineMessages({
 								:sign-in="requestSignIn"
 							/>
 						</Suspense>
-					</div>
+					</section>
+					<div v-show="showFriendsList" class="sidebar-divider" aria-hidden="true" />
 					<PrideFundraiserBanner
-						class="p-4 border-0 border-b-[1px] border-[--brand-gradient-border] border-solid"
+						class="px-4 py-2 after:mt-4 after:block after:border-0 after:border-t after:border-solid after:border-surface-5 after:content-['']"
 					/>
 					<NewsSidebar :style="promotionPaddingStyle" />
 				</div>
@@ -197,6 +201,7 @@ const messages = defineMessages({
 			<div
 				class="sidebar-scroll-fade pointer-events-none absolute inset-x-0 bottom-0 z-10 h-8 transition-opacity duration-200 motion-reduce:transition-none"
 				:class="showAd || showBottomFade ? 'opacity-100' : 'opacity-0'"
+				:style="promotionFadeStyle"
 				aria-hidden="true"
 			/>
 		</div>
@@ -223,7 +228,12 @@ const messages = defineMessages({
 }
 
 .sidebar-teleport-content:empty + .sidebar-default-content.sidebar-enabled {
-	display: contents;
+	display: flex;
+}
+
+.sidebar-divider {
+	margin: 0.5rem 1rem;
+	border-top: 1px solid var(--surface-5);
 }
 
 .sidebar-scroll-fade {

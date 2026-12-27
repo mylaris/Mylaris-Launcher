@@ -1,6 +1,7 @@
 use std::{
     collections::{HashMap, HashSet},
     sync::Arc,
+    time::Duration,
 };
 
 use anyhow::{Context, Result, anyhow};
@@ -11,12 +12,14 @@ use temporalio_client::{
 use temporalio_common::error::ApplicationFailure;
 use temporalio_macros::{activities, workflow, workflow_methods};
 use temporalio_sdk::{
-    WorkflowContext, WorkflowResult,
+    ChildWorkflowOptions, WorkflowContext, WorkflowResult, WorkflowTermination,
     activities::{ActivityContext, ActivityError},
 };
 use temporalio_workflow::ContinueAsNewOptions;
 
-use super::{PROJECT_FLAG_TASK_QUEUE, run_rules};
+use super::{
+    PROJECT_FLAG_TASK_QUEUE, ai_scan, heartbeat, image_scan, run_rules,
+};
 use crate::{
     database::{
         PgPool, ReadOnlyPgPool,
@@ -24,11 +27,12 @@ use crate::{
             DBProjectFlagRunId, DBProjectId, DBUserId,
             project_flag_item::{
                 DBProjectFlagRule, DBProjectFlagRun, DBProjectFlagRunResult,
-                ProjectFlagRunOutcomeCounts, ProjectFlagRunSummary,
+                DecisionQuestion, ProjectFlagRunOutcomeCounts,
+                ProjectFlagRunSummary,
             },
         },
     },
-    models::ids::ProjectFlagRunId,
+    models::ids::{ProjectFlagRunId, ProjectId},
     queue::moderation::project_flag::ProjectFlagEngine,
     util::temporal::TemporalClient,
 };
@@ -36,6 +40,15 @@ use crate::{
 const BATCH_SIZE: i32 = 64;
 
 const BATCHES_PER_EXECUTION: usize = 100;
+
+/// Start-to-close timeout for evaluating one batch of a run.
+const BATCH_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+
+/// Batches are not retried, so a failed batch fails the run.
+const BATCH_ATTEMPTS: u32 = 1;
+
+/// Maximum number of AI scan workflows triggered concurrently per batch.
+const BATCH_AI_SCAN_CONCURRENCY: usize = 16;
 
 /// Execution status of a run, as reported by Temporal.
 #[derive(
@@ -278,22 +291,25 @@ impl ProjectFlagRunWorkflow {
         mut input: RunInput,
     ) -> WorkflowResult<()> {
         for _ in 0..BATCHES_PER_EXECUTION {
-            let scanned_any = ctx
-                .execute_activity(
-                    RunActivities::evaluate_batch,
+            let batch = ctx
+                .start_child_workflow(
+                    ProjectFlagRunBatchWorkflow::run,
                     input.clone(),
-                    super::activity_options(
-                        super::LONG_ACTIVITY_TIMEOUT,
-                        super::ACTIVITY_ATTEMPTS,
-                    ),
+                    ChildWorkflowOptions::workflow_id(format!(
+                        "project-flag-run-batch:{}:{}",
+                        ProjectFlagRunId::from(input.id),
+                        input.offset
+                    )),
                 )
                 .await?;
+            let scanned_any = batch.result().await?;
             if !scanned_any {
                 ctx.execute_activity(
                     RunActivities::finalize,
                     input.id,
                     super::activity_options(
                         super::LONG_ACTIVITY_TIMEOUT,
+                        super::LONG_ACTIVITY_HEARTBEAT_TIMEOUT,
                         super::ACTIVITY_ATTEMPTS,
                     ),
                 )
@@ -307,11 +323,114 @@ impl ProjectFlagRunWorkflow {
     }
 }
 
+#[workflow]
+#[derive(Default)]
+pub struct ProjectFlagRunBatchWorkflow;
+
+#[workflow_methods]
+impl ProjectFlagRunBatchWorkflow {
+    #[run]
+    pub async fn run(
+        ctx: &mut WorkflowContext<Self>,
+        input: RunInput,
+    ) -> WorkflowResult<bool> {
+        let plan = ctx
+            .execute_activity(
+                RunActivities::load_batch,
+                input.clone(),
+                super::activity_options(
+                    super::ACTIVITY_TIMEOUT,
+                    super::ACTIVITY_HEARTBEAT_TIMEOUT,
+                    super::ACTIVITY_ATTEMPTS,
+                ),
+            )
+            .await?;
+        let Some(plan) = plan else {
+            return Ok(false);
+        };
+        let mut ai_scan_errors = Vec::new();
+        for chunk in plan.projects.chunks(BATCH_AI_SCAN_CONCURRENCY) {
+            let results = {
+                let ctx_ref: &WorkflowContext<Self> = ctx;
+                temporalio_sdk::workflows::join_all(chunk.iter().copied().map(
+                    |project_id| {
+                        scan_project_ai(ctx_ref, project_id, &plan.questions)
+                    },
+                ))
+                .await
+            };
+            for (project_id, result) in chunk.iter().copied().zip(results) {
+                if let Some(error) = result? {
+                    ai_scan_errors.push((project_id, error));
+                }
+            }
+        }
+        let scanned_any = ctx
+            .execute_activity(
+                RunActivities::evaluate_batch,
+                EvaluateBatchInput {
+                    run: input,
+                    ai_scan_errors,
+                },
+                super::activity_options(
+                    BATCH_TIMEOUT,
+                    super::LONG_ACTIVITY_HEARTBEAT_TIMEOUT,
+                    BATCH_ATTEMPTS,
+                ),
+            )
+            .await?;
+        Ok(scanned_any)
+    }
+}
+
+async fn scan_project_ai(
+    ctx: &WorkflowContext<ProjectFlagRunBatchWorkflow>,
+    project_id: ProjectId,
+    questions: &[DecisionQuestion],
+) -> WorkflowResult<Option<String>> {
+    let (images, text) = temporalio_sdk::workflows::join!(
+        image_scan::scan_project_images(
+            ctx,
+            project_id,
+            super::ACTIVITY_ATTEMPTS,
+        ),
+        ai_scan::scan_project_questions(
+            ctx,
+            project_id,
+            questions,
+            super::ACTIVITY_ATTEMPTS,
+        ),
+    );
+    let mut errors = Vec::new();
+    for error in [images.err(), text.err()].into_iter().flatten() {
+        match error {
+            WorkflowTermination::Failed(failure) => {
+                errors.push(failure.to_string());
+            }
+            other => return Err(other),
+        }
+    }
+    Ok((!errors.is_empty()).then(|| errors.join("; ")))
+}
+
 /// Position of a run's workflow in the run's sorted project list.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RunInput {
     pub id: DBProjectFlagRunId,
     pub offset: i32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RunBatchPlan {
+    pub projects: Vec<ProjectId>,
+    pub questions: Vec<DecisionQuestion>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EvaluateBatchInput {
+    pub run: RunInput,
+    #[serde(default)]
+    pub ai_scan_errors: Vec<(ProjectId, String)>,
 }
 
 pub struct RunActivities {
@@ -321,7 +440,7 @@ pub struct RunActivities {
 
 /// Fails an activity without retrying, for runs which were deleted while the
 /// workflow was still running.
-fn run_deleted() -> ActivityError {
+pub(super) fn run_deleted() -> ActivityError {
     ActivityError::application(ApplicationFailure::non_retryable(anyhow!(
         "project flag run was deleted"
     )))
@@ -338,6 +457,11 @@ impl RunActivities {
         if ctx.is_cancelled() {
             return Err(ActivityError::cancelled());
         }
+        heartbeat::record(
+            &ctx,
+            heartbeat::Progress::new(heartbeat::Stage::Finalizing),
+        )
+        .await?;
         let mut transaction = self
             .pool
             .begin()
@@ -351,6 +475,11 @@ impl RunActivities {
                 .await?;
         DBProjectFlagRun::mark_completed(id, &summary, &mut transaction)
             .await?;
+        heartbeat::record(
+            &ctx,
+            heartbeat::Progress::new(heartbeat::Stage::Finalizing),
+        )
+        .await?;
         transaction
             .commit()
             .await
@@ -358,20 +487,69 @@ impl RunActivities {
         Ok(())
     }
 
-    /// Scans the batch of projects at the input's offset, returning whether
+    #[activity]
+    pub async fn load_batch(
+        self: Arc<Self>,
+        ctx: ActivityContext,
+        input: RunInput,
+    ) -> Result<Option<RunBatchPlan>, ActivityError> {
+        if ctx.is_cancelled() {
+            return Err(ActivityError::cancelled());
+        }
+        heartbeat::record(
+            &ctx,
+            heartbeat::Progress::new(heartbeat::Stage::LoadingBatch),
+        )
+        .await?;
+        let (ruleset_id, projects) = DBProjectFlagRun::batch(
+            input.id,
+            input.offset,
+            BATCH_SIZE,
+            &self.pool,
+        )
+        .await?
+        .ok_or_else(run_deleted)?;
+        if projects.is_empty() {
+            return Ok(None);
+        }
+        heartbeat::record(
+            &ctx,
+            heartbeat::Progress::new(heartbeat::Stage::LoadingBatch)
+                .with_position(projects.len(), BATCH_SIZE as usize),
+        )
+        .await?;
+        let snapshot = crate::database::models::project_flag_item::project_flag_ruleset_snapshot(&self.pool, ruleset_id)
+            .await?.context("project flag run snapshot missing")?;
+        let questions = snapshot
+            .rules
+            .iter()
+            .flat_map(|rule| rule.params.decision_questions.values().cloned())
+            .collect();
+        Ok(Some(RunBatchPlan {
+            projects: projects.into_iter().map(ProjectId::from).collect(),
+            questions,
+        }))
+    }
+
+    /// Evaluates the batch of projects at the input's offset, returning whether
     /// there were any left to scan.
     #[activity]
     pub async fn evaluate_batch(
         self: Arc<Self>,
         ctx: ActivityContext,
-        input: RunInput,
+        input: EvaluateBatchInput,
     ) -> Result<bool, ActivityError> {
         if ctx.is_cancelled() {
             return Err(ActivityError::cancelled());
         }
+        heartbeat::record(
+            &ctx,
+            heartbeat::Progress::new(heartbeat::Stage::LoadingBatch),
+        )
+        .await?;
         let (ruleset_id, projects) = DBProjectFlagRun::batch(
-            input.id,
-            input.offset,
+            input.run.id,
+            input.run.offset,
             BATCH_SIZE,
             &self.pool,
         )
@@ -382,8 +560,21 @@ impl RunActivities {
         }
         let snapshot = crate::database::models::project_flag_item::project_flag_ruleset_snapshot(&self.pool, ruleset_id)
             .await?.context("project flag run snapshot missing")?;
+        let ai_scan_errors = input
+            .ai_scan_errors
+            .into_iter()
+            .map(|(project_id, error)| (DBProjectId::from(project_id), error))
+            .collect::<HashMap<_, _>>();
         tokio::select! {
-            result = run_rules::scan_batch(&self.engine, &self.pool, input.id, projects, snapshot, &ctx) => result?,
+            result = run_rules::scan_batch(
+                &self.engine,
+                &self.pool,
+                input.run.id,
+                projects,
+                snapshot,
+                &ctx,
+                &ai_scan_errors,
+            ) => result?,
             _ = ctx.cancelled() => return Err(ActivityError::cancelled()),
         }
         Ok(true)
@@ -431,23 +622,29 @@ use temporalio_common::protos::temporal::api::{
     },
 };
 
+/// Returns the frozen summary of a completed run.
+pub fn completed_summary(
+    run: &DBProjectFlagRun,
+) -> Option<ProjectFlagRunSummary> {
+    run.completed_at.is_some().then(|| ProjectFlagRunSummary {
+        flag_counts: run.flag_counts.clone(),
+        total_flagged: run.total_flagged,
+        total_by_outcome: ProjectFlagRunOutcomeCounts {
+            approved: run.total_approved,
+            withheld: run.total_withheld,
+            rejected: run.total_rejected,
+        },
+        total_errors: run.total_errors,
+    })
+}
+
 /// Reads the frozen summary stored in Postgres once the run has been finalized.
 pub async fn summary(
     pool: &ReadOnlyPgPool,
     id: DBProjectFlagRunId,
 ) -> Result<Option<ProjectFlagRunSummary>> {
     let run = DBProjectFlagRun::get(id, pool).await?;
-    Ok(run.filter(|run| run.completed_at.is_some()).map(|run| {
-        ProjectFlagRunSummary {
-            flag_counts: run.flag_counts,
-            total_flagged: run.total_flagged,
-            total_by_outcome: ProjectFlagRunOutcomeCounts {
-                approved: run.total_approved,
-                withheld: run.total_withheld,
-            },
-            total_errors: run.total_errors,
-        }
-    }))
+    Ok(run.as_ref().and_then(completed_summary))
 }
 
 pub async fn describe(
@@ -768,7 +965,7 @@ mod tests {
     fn final_activity_summary_round_trips_with_zero_counts() {
         let value = serde_json::json!({
             "flag_counts": {}, "total_flagged": 0,
-            "total_by_outcome": {"approved": 0, "withheld": 0},
+            "total_by_outcome": {"approved": 0, "withheld": 0, "rejected": 0},
             "total_errors": 0,
         });
         let summary: Option<ProjectFlagRunSummary> =
@@ -787,6 +984,8 @@ mod tests {
         });
         let mut legacy = value.clone();
         legacy["total_projects"] = serde_json::json!(4);
+        let mut value = value;
+        value["total_by_outcome"]["rejected"] = serde_json::json!(0);
         let summary: ProjectFlagRunSummary =
             serde_json::from_value(legacy).unwrap();
         assert_eq!(serde_json::to_value(summary).unwrap(), value);

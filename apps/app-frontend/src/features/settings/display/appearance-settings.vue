@@ -8,7 +8,8 @@ import {
 } from '@modrinth/ui'
 import { useMutation, useQueryClient } from '@tanstack/vue-query'
 import { platform } from '@tauri-apps/plugin-os'
-import { computed } from 'vue'
+import { watchDebounced } from '@vueuse/core'
+import { computed, ref } from 'vue'
 
 import { useAppSettings } from '@/composables/use-app-settings.ts'
 import { type ColorTheme, type DarkTheme, isDarkTheme, useTheme } from '@/composables/use-theme.ts'
@@ -35,6 +36,7 @@ type AppearanceSettingKey =
 	| 'theme'
 	| 'sync_theme_across_devices'
 	| 'advanced_rendering'
+	| 'app_zoom'
 	| 'native_decorations'
 
 type AppearanceSettings = Pick<AppSettings, AppearanceSettingKey>
@@ -44,6 +46,7 @@ function readAppearanceSettings(): AppearanceSettings {
 		theme: theme.preferred,
 		sync_theme_across_devices: theme.syncAcrossDevices,
 		advanced_rendering: theme.advancedRendering,
+		app_zoom: appSettings.appZoom,
 		native_decorations: appSettings.nativeDecorations,
 	}
 }
@@ -57,6 +60,7 @@ function applyAppearanceSettings(value: AppearanceSettings, preferredDark?: Dark
 	theme.preferred = value.theme
 	theme.syncAcrossDevices = value.sync_theme_across_devices
 	theme.advancedRendering = value.advanced_rendering
+	appSettings.appZoom = value.app_zoom
 	appSettings.nativeDecorations = value.native_decorations
 }
 
@@ -96,6 +100,9 @@ const settingsMutation = useMutation({
 	},
 })
 
+const zoom = ref(appSettings.appZoom)
+watchDebounced(zoom, (value) => settingsMutation.mutate({ app_zoom: value }), { debounce: 1000 })
+
 const themeOptions = computed(() =>
 	theme.options.filter(
 		(option) => option !== 'retro' || appSettings.devMode || theme.preferred === 'retro',
@@ -132,6 +139,13 @@ provideAppearanceSettings({
 			set: setSyncAcrossDevices,
 		},
 		syncDisabled: computed(() => !auth.user.value),
+	},
+	zoom: {
+		value: zoom,
+		set: (value) => {
+			zoom.value = value
+		},
+		enabled: computed(() => appSettings.getFeatureFlag('app_zoom')),
 	},
 	advancedRendering: {
 		value: computed(() => theme.advancedRendering),

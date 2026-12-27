@@ -24,7 +24,8 @@ use crate::queue::moderation::project_flag::ProjectFlagEngine;
 use crate::routes::internal::delphi::rescan::enqueue_tech_review_files_for_new_delphi_version;
 use crate::util::anrok;
 use crate::util::archon::ArchonClient;
-use crate::util::http::HttpClient;
+use crate::util::http::HTTP_CLIENT;
+
 use crate::util::ratelimit::{AsyncRateLimiter, GCRAParameters};
 use crate::util::temporal::TemporalClient;
 use crate::util::tiltify::TiltifyClient;
@@ -79,11 +80,11 @@ pub struct LabrinthConfig {
     pub email_queue: web::Data<EmailQueue>,
     pub archon_client: web::Data<ArchonClient>,
     pub gotenberg_client: GotenbergClient,
-    pub http_client: web::Data<HttpClient>,
     pub tiltify_client: web::Data<TiltifyClient>,
     pub kafka_client: web::Data<util::kafka::KafkaClientState>,
     pub temporal_client: web::Data<TemporalClient>,
     pub webauthn: web::Data<Webauthn>,
+    pub config: web::Data<crate::env::Config>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -108,9 +109,8 @@ pub fn app_setup(
 
     let scheduler = scheduler::Scheduler::new();
 
-    let http_client = web::Data::new(HttpClient::new());
     let tiltify_client =
-        web::Data::new(TiltifyClient::new(http_client.get_ref().clone()));
+        web::Data::new(TiltifyClient::new(HTTP_CLIENT.clone()));
     let search_state = web::Data::new(search::SearchState {
         backend: search_backend.clone().into_inner(),
         queue: search::incremental::IncrementalSearchQueue::new(
@@ -219,8 +219,9 @@ pub fn app_setup(
         let ro_pool = ro_pool.clone();
         let pubsub_messages = redis_pool.subscribe(FRIENDS_CHANNEL_NAME);
         let sockets = active_sockets.clone();
+        let redis = redis_pool.clone();
         actix_rt::spawn(async move {
-            handle_pubsub(pubsub_messages, ro_pool, sockets).await;
+            handle_pubsub(pubsub_messages, ro_pool, sockets, redis).await;
         });
     }
 
@@ -247,6 +248,8 @@ pub fn app_setup(
         .expect("failed to create project flag engine"),
     );
 
+    let config = web::Data::new(config);
+
     LabrinthConfig {
         pool,
         ro_pool,
@@ -262,7 +265,7 @@ pub fn app_setup(
         project_mutations: web::Data::new(
             routes::v3::projects::mutation::ProjectMutations {
                 temporal: temporal_client.clone(),
-                project_flags: config.project_flags,
+                project_flags: config.project_flags.clone(),
             },
         ),
         payouts_queue: web::Data::new(PayoutsQueue::new()),
@@ -271,7 +274,6 @@ pub fn app_setup(
         stripe_client,
         anrok_client,
         gotenberg_client,
-        http_client,
         tiltify_client,
         kafka_client,
         temporal_client,
@@ -281,6 +283,7 @@ pub fn app_setup(
         ),
         email_queue: web::Data::new(email_queue),
         webauthn,
+        config,
     }
 }
 
@@ -317,7 +320,6 @@ pub fn app_data_config(
         labrinth_config.search_state.backend.clone(),
     ))
     .app_data(web::Data::new(labrinth_config.gotenberg_client.clone()))
-    .app_data(labrinth_config.http_client.clone())
     .app_data(labrinth_config.tiltify_client.clone())
     .app_data(labrinth_config.session_queue.clone())
     .app_data(labrinth_config.project_flag_engine.clone())
@@ -334,7 +336,8 @@ pub fn app_data_config(
     .app_data(labrinth_config.kafka_client.clone())
     .app_data(labrinth_config.temporal_client.clone())
     .app_data(labrinth_config.search_state.clone())
-    .app_data(labrinth_config.webauthn.clone());
+    .app_data(labrinth_config.webauthn.clone())
+    .app_data(labrinth_config.config.clone());
 }
 
 pub fn app_fallback_config(cfg: &mut web::ServiceConfig) {

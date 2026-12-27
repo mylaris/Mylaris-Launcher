@@ -3,11 +3,11 @@ import { defineMessages, injectNotificationManager, Input, useVIntl } from '@mod
 import { useQuery } from '@tanstack/vue-query'
 import { computed } from 'vue'
 
+import { instanceRecommendedJavaQueryOptions } from '@/features/instances/queries'
 import JavaSelector from '@/features/java/java-selector/index.vue'
 import MemorySlider from '@/features/java/memory-slider.vue'
 import { javaVersionsQueryOptions } from '@/features/java/queries'
 import { appSettingsQueryOptions, parseEnvVars, serializeEnvVars } from '@/helpers/settings.ts'
-import { instanceRecommendedJavaQueryOptions } from '@/pages/instance/query-options'
 
 import { injectInstanceSettings } from './instance-settings-context'
 import SettingsSourceHeader from './settings-source-header.vue'
@@ -129,7 +129,7 @@ const messages = defineMessages({
 		/>
 
 		<div
-			class="flex flex-col gap-6 transition-opacity"
+			class="flex flex-col gap-4 transition-opacity"
 			:class="{ 'opacity-60': source === 'app' }"
 			:inert="source === 'app'"
 		>

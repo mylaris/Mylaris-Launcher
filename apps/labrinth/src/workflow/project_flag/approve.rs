@@ -6,7 +6,9 @@
 //! re-entering review needs no extra bookkeeping.
 //!
 //! Reconciliation records which outcome a review is heading for; it never
-//! applies one. [`start_due_outcomes`] runs periodically as part of the
+//! applies one. Projects in technical review never head for or receive an
+//! outcome, and their deadline restarts once they leave technical review.
+//! [`start_due_outcomes`] runs periodically as part of the
 //! `release-scheduled` background task. It starts an
 //! [`ApplyScheduledOutcomeWorkflow`] for each row whose deadline has passed,
 //! which rescans the project and applies the outcome the rescan produces.
@@ -29,8 +31,9 @@ use temporalio_sdk::{
 use xredis::RedisPool;
 
 use super::{
+    ACTIVITY_HEARTBEAT_TIMEOUT, LONG_ACTIVITY_HEARTBEAT_TIMEOUT,
     PROJECT_FLAG_TASK_QUEUE, ProjectFlagActivities, ReconcileRulesInput,
-    image_scan, text_scan,
+    heartbeat, image_scan, text_scan,
 };
 use crate::{
     database::{PgPool, PgTransaction, ReadOnlyPgPool, models::DBProjectId},
@@ -54,13 +57,15 @@ use crate::{
 pub enum ScheduledOutcome {
     Approved,
     Withheld,
+    Rejected,
 }
 
 impl ScheduledOutcome {
-    fn as_str(self) -> &'static str {
+    pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::Approved => "approved",
             Self::Withheld => "withheld",
+            Self::Rejected => "rejected",
         }
     }
 
@@ -68,6 +73,7 @@ impl ScheduledOutcome {
         match value {
             "approved" => Some(Self::Approved),
             "withheld" => Some(Self::Withheld),
+            "rejected" => Some(Self::Rejected),
             _ => None,
         }
     }
@@ -297,6 +303,29 @@ pub(crate) async fn record_outcome(
     Ok(deadline)
 }
 
+/// Clears the scheduled outcomes and deadlines of projects in technical
+/// review, so a fresh deadline is sampled once they leave technical review.
+///
+/// The caller must hold the projects' `mods` row locks.
+pub(crate) async fn clear_for_technical_review(
+    project_ids: &[DBProjectId],
+    transaction: &mut PgTransaction<'_>,
+) -> Result<()> {
+    sqlx::query!(
+        r#"
+        UPDATE project_scheduled_outcomes
+        SET outcome = NULL, scheduled_for = NULL
+        WHERE project_id = ANY($1)
+            AND (outcome IS NOT NULL OR scheduled_for IS NOT NULL)
+        "#,
+        &project_ids.iter().map(|id| id.0).collect::<Vec<_>>(),
+    )
+    .execute(&mut *transaction)
+    .await
+    .context("clearing scheduled outcomes in technical review")?;
+    Ok(())
+}
+
 /// Blocks scheduled outcomes for the rest of the project's current review.
 ///
 /// Returns `false` if they were already blocked. The caller must hold the
@@ -338,6 +367,10 @@ pub(crate) async fn outcome_due(
                 AND s.outcome IS NOT NULL
                 AND NOT s.blocked
                 AND s.scheduled_for <= NOW()
+                AND NOT EXISTS(
+                    SELECT 1 FROM delphi_tech_review_queue q
+                    WHERE q.project_id = s.project_id
+                )
         ) AS "due!"
         "#,
         project_id.0,
@@ -366,6 +399,10 @@ pub async fn start_due_outcomes(
             AND s.scheduled_for <= NOW()
             AND m.in_review
             AND s.queued IS NOT DISTINCT FROM m.queued
+            AND NOT EXISTS(
+                SELECT 1 FROM delphi_tech_review_queue q
+                WHERE q.project_id = s.project_id
+            )
         ORDER BY s.scheduled_for
         "#,
     )
@@ -436,6 +473,7 @@ impl ApplyScheduledOutcomeWorkflow {
                 (),
                 super::activity_options(
                     super::ACTIVITY_TIMEOUT,
+                    ACTIVITY_HEARTBEAT_TIMEOUT,
                     OUTCOME_ACTIVITY_ATTEMPTS,
                 ),
             )
@@ -445,7 +483,7 @@ impl ApplyScheduledOutcomeWorkflow {
             ruleset_id,
             outcome_due: true,
         };
-        let (images, text) = futures::join!(
+        let (images, text) = temporalio_sdk::workflows::join!(
             image_scan::scan_project_images(
                 ctx,
                 project_id,
@@ -465,6 +503,7 @@ impl ApplyScheduledOutcomeWorkflow {
                 input.clone(),
                 super::activity_options(
                     super::LONG_ACTIVITY_TIMEOUT,
+                    LONG_ACTIVITY_HEARTBEAT_TIMEOUT,
                     OUTCOME_ACTIVITY_ATTEMPTS,
                 ),
             )
@@ -475,6 +514,7 @@ impl ApplyScheduledOutcomeWorkflow {
                 input,
                 super::activity_options(
                     super::ACTIVITY_TIMEOUT,
+                    ACTIVITY_HEARTBEAT_TIMEOUT,
                     OUTCOME_ACTIVITY_ATTEMPTS,
                 ),
             )
@@ -500,9 +540,15 @@ impl ScheduledOutcomeActivities {
     #[activity]
     pub async fn schedule_outcome(
         self: Arc<Self>,
-        _ctx: ActivityContext,
+        ctx: ActivityContext,
         input: ReconcileRulesInput,
     ) -> Result<(), ActivityError> {
+        heartbeat::record(
+            &ctx,
+            heartbeat::Progress::new(heartbeat::Stage::Starting)
+                .with_project(input.project_id),
+        )
+        .await?;
         crate::routes::v3::projects::mutation::update_scheduled_outcome(
             input.project_id.into(),
             &self.pool,
@@ -512,6 +558,12 @@ impl ScheduledOutcomeActivities {
         )
         .await
         .map_err(ActivityError::from)?;
+        heartbeat::record(
+            &ctx,
+            heartbeat::Progress::new(heartbeat::Stage::Publishing)
+                .with_project(input.project_id),
+        )
+        .await?;
         crate::routes::v3::projects::mutation::publish_automatic_review_search_update(
             input.project_id.into(),
             &self.pool,
@@ -557,14 +609,17 @@ mod tests {
 
     #[test]
     fn outcome_round_trips_through_database_text() {
-        for outcome in [ScheduledOutcome::Approved, ScheduledOutcome::Withheld]
-        {
+        for outcome in [
+            ScheduledOutcome::Approved,
+            ScheduledOutcome::Withheld,
+            ScheduledOutcome::Rejected,
+        ] {
             assert_eq!(
                 ScheduledOutcome::from_db(outcome.as_str()),
                 Some(outcome)
             );
         }
-        assert_eq!(ScheduledOutcome::from_db("rejected"), None);
+        assert_eq!(ScheduledOutcome::from_db("never_reviewed"), None);
     }
 
     #[test]

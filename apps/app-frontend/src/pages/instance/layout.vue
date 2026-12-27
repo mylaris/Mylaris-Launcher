@@ -1,21 +1,11 @@
 <template>
-	<div v-if="instance" :class="{ 'flex h-full flex-col': isFixedRender }">
-		<div
-			:class="['p-6 pr-2 pb-4', { 'shrink-0': isFixedRender }]"
-			@contextmenu.prevent.stop="(event) => handleRightClick(event)"
-		>
+	<div v-if="instance" :class="{ 'flex min-h-full flex-col': isFillRender }">
+		<div class="p-6 pb-4" @contextmenu.prevent.stop="(event) => handleRightClick(event)">
 			<ExportModal v-if="!instance.quarantined" ref="exportModal" :instance="instance" />
 			<ConfirmDeleteInstanceModal
 				ref="deleteConfirmModal"
 				:instances="selectedInstanceToDelete ? [selectedInstanceToDelete] : []"
 				@delete="deleteSelectedInstance"
-			/>
-			<InstanceSettingsModal
-				:key="instance.id"
-				ref="settingsModal"
-				:instance="instance"
-				:offline="offline"
-				@unlinked="refreshInstance"
 			/>
 			<ConfirmModal
 				ref="serverOfflineModal"
@@ -55,18 +45,15 @@
 				:hosting-status="hosting.isHostingInstance.value ? hosting.onlineStatus.value : undefined"
 				:ping="ping"
 				:minecraft-server="minecraftServer"
-				:can-hide-from-library="canHideInstance"
-				:hidden-from-library="hiddenFromLibrary"
 				:cf-linked="!!cfLink"
+				:browse-transition="browseTransition"
 				@repair="() => repairInstance()"
 				@stop="() => stopInstance()"
 				@play="() => startInstance()"
 				@play-server="() => handlePlayServer()"
-				@settings="() => settingsModal?.show()"
+				@settings="() => openSettings()"
 				@open-folder="() => instance && showInstanceInFolder(instance.id)"
 				@export="() => !instance?.quarantined && exportModal?.show()"
-				@create-shortcut="() => createShortcut()"
-				@toggle-hidden="() => toggleHiddenFromLibrary()"
 				@report="reportSharedInstance"
 				@link-curseforge="() => cfLinkModal?.show()"
 			/>
@@ -77,33 +64,43 @@
 				@linked="refreshCfLinkOnly"
 			/>
 		</div>
-		<div :class="['px-6', { 'shrink-0': isFixedRender }]">
-			<NavTabs :links="tabs" />
-			<InstanceAdmonitions
-				class="mt-4"
-				:instance="instance"
-				:shared-instance-unavailable-reason="sharedInstanceUnavailableReason"
-				:shared-instance-unavailable-manager="sharedInstanceUnavailableManager"
-				:shared-instance-lock-reason="sharedInstanceLockReason"
-				:shared-instance-wrong-account="sharedInstanceWrongAccount"
-				:shared-instance-expected-user-id="sharedInstanceExpectedUserId"
-				:shared-instance-role="instance.shared_instance?.role"
-				:shared-instance-signed-out="sharedInstanceSignedOut"
-				:shared-instance-update-available="sharedInstanceUpdatePreview?.updateAvailable === true"
-				@published="refreshInstance"
-				@delete="requestInstanceDeletion"
-				@review-update="reviewSharedInstanceUpdate"
-			/>
-			<CurseForgeModpackBanner
-				:key="instance.id"
-				class="mt-3"
-				:instance="instance"
-				:offline="offline"
-				@updated="() => sharedInstanceState.refreshAvailability()"
-				@open-link-modal="() => cfLinkModal?.show()"
-			/>
+		<div class="px-6">
+			<Collapsible
+				:collapsed="browseTransition.active"
+				:duration-ms="ROUTE_TRANSITION_MS"
+				overflow-visible
+				fade
+			>
+				<div class="pb-4">
+					<NavTabs :links="tabs" />
+				</div>
+				<InstanceAdmonitions
+					class="mb-4"
+					:instance="instance"
+					:shared-instance-unavailable-reason="sharedInstanceUnavailableReason"
+					:shared-instance-unavailable-manager="sharedInstanceUnavailableManager"
+					:shared-instance-lock-reason="sharedInstanceLockReason"
+					:shared-instance-wrong-account="sharedInstanceWrongAccount"
+					:shared-instance-expected-user-id="sharedInstanceExpectedUserId"
+					:shared-instance-role="instance.shared_instance?.role"
+					:shared-instance-signed-out="sharedInstanceSignedOut"
+					:shared-instance-update-available="sharedInstanceUpdatePreview?.updateAvailable === true"
+					@published="refreshInstance"
+					@delete="requestInstanceDeletion"
+					@review-update="reviewSharedInstanceUpdate"
+				/>
+				<CurseForgeModpackBanner
+					:key="instance.id"
+					class="mb-4"
+					:instance="instance"
+					:offline="offline"
+					@updated="() => sharedInstanceState.refreshAvailability()"
+					@open-link-modal="() => cfLinkModal?.show()"
+				/>
+				<div ref="contentHeaderTarget" />
+			</Collapsible>
 		</div>
-		<div :class="['p-6 pt-4', { 'min-h-0 flex-1 overflow-y-auto': isFixedRender }]">
+		<div :class="['px-6 pb-6', { 'flex flex-1 flex-col': isFillRender }]">
 			<RouterView v-slot="{ Component }">
 				<template v-if="Component">
 					<Suspense
@@ -122,24 +119,24 @@
 <script setup lang="ts">
 import {
 	BoxesIcon,
-	ClipboardCopyIcon,
 	EditIcon,
 	FolderOpenIcon,
-	GlobeIcon,
 	ImageIcon,
 	PlayIcon,
-	PlusIcon,
 	StopCircleIcon,
 	TerminalSquareIcon,
 	UserPlusIcon,
 } from '@modrinth/assets'
 import {
+	Collapsible,
 	commonMessages,
 	ConfirmModal,
 	ContextMenu,
 	defineMessages,
 	injectNotificationManager,
 	NavTabs,
+	ROUTE_TRANSITION_MS,
+	useContentHeaderHost,
 	useLoadingBarToken,
 	useVIntl,
 } from '@modrinth/ui'
@@ -161,11 +158,23 @@ import { useAppEvent } from '@/composables/use-app-event'
 import { useAppSettings } from '@/composables/use-app-settings.ts'
 import { handleSevereError } from '@/composables/use-error.js'
 import { useInstanceConsole } from '@/composables/useInstanceConsole'
+import { injectInstanceActions } from '@/features/instances/instance-actions/context'
+import { provideInstancePage } from '@/features/instances/instance-context'
 import { injectInstanceLaunchState } from '@/features/instances/launch-state'
 import { useLinkedServer } from '@/features/instances/linked-server/use-linked-server'
-import { linkedModpackContentCountsQueryOptions } from '@/features/instances/queries'
-import InstanceSettingsModal from '@/features/instances/settings-modal/index.vue'
-import { useHiddenInstances } from '@/features/library/hidden-instances/use-hidden-instances'
+import {
+	instanceContentQueryOptions,
+	instanceDetailQueryOptions,
+	instanceKeys,
+	instanceLinkedProjectQueryOptions,
+	instanceProcessesQueryOptions,
+	linkedModpackContentCountsQueryOptions,
+} from '@/features/instances/queries'
+import {
+	createSharedInstanceContext,
+	provideSharedInstance,
+} from '@/features/instances/shared-instance-context'
+import { useInstanceMenu } from '@/features/instances/use-instance-menu'
 import { serverStatusQueryOptions } from '@/features/servers/queries'
 import { cfGetInstanceLink } from '@/helpers/curseforge'
 import { toError } from '@/helpers/errors'
@@ -178,7 +187,6 @@ import {
 	type SharedInstanceUnavailableReason,
 } from '@/helpers/install'
 import {
-	get_full_path,
 	getInstanceIconUrl,
 	kill,
 	refresh_content_updates,
@@ -188,32 +196,25 @@ import {
 } from '@/helpers/instance'
 import { useSharedInstanceErrors } from '@/helpers/shared-instance-errors'
 import type { GameInstance } from '@/helpers/types'
-import { createInstanceShortcut, showInstanceInFolder } from '@/helpers/utils.js'
-import { start_join_server } from '@/helpers/worlds'
+import { showInstanceInFolder } from '@/helpers/utils.js'
 import i18n from '@/i18n.config'
+import { startJoinServer } from '@/platform/app-lib/worlds/commands'
 import { provideInstanceBackup } from '@/providers/instance-backup'
 import { injectServerInstall } from '@/providers/server-install'
 import { useRootBreadcrumb } from '@/shared/breadcrumbs'
 
 import InstanceAdmonitions from './components/admonitions/index.vue'
 import InstancePageHeader from './components/page-header/index.vue'
-import { provideInstancePage } from './instance-context'
-import {
-	instanceContentQueryOptions,
-	instanceDetailQueryOptions,
-	instanceKeys,
-	instanceLinkedProjectQueryOptions,
-	instanceProcessesQueryOptions,
-} from './query-options'
-import { createSharedInstanceContext, provideSharedInstance } from './shared-instance-context'
 
 dayjs.extend(relativeTime)
 
-const { addNotification, handleError } = injectNotificationManager()
+const { handleError } = injectNotificationManager()
 const { playServerProject } = injectServerInstall()
 const queryClient = useQueryClient()
 const route = useRoute()
 const { formatMessage } = useVIntl()
+const { getOpenFolderOption } = useInstanceMenu()
+const { openSettings: openInstanceSettings } = injectInstanceActions()
 
 const messages = defineMessages({
 	serverOfflineTitle: {
@@ -231,10 +232,7 @@ const messages = defineMessages({
 	},
 	play: { id: 'app.instance.action.play', defaultMessage: 'Play' },
 	stop: { id: 'app.instance.action.stop', defaultMessage: 'Stop' },
-	addContent: { id: 'app.instance.action.add-content', defaultMessage: 'Add content' },
 	edit: { id: 'app.instance.action.edit', defaultMessage: 'Edit' },
-	copyPath: { id: 'app.instance.action.copy-path', defaultMessage: 'Copy path' },
-	openFolder: { id: 'app.instance.action.open-folder', defaultMessage: 'Open folder' },
 	instanceActionsLabel: {
 		id: 'app.instance.actions.label',
 		defaultMessage: 'Instance actions',
@@ -242,17 +240,9 @@ const messages = defineMessages({
 	contentTab: { id: 'app.instance.tab.content', defaultMessage: 'Content' },
 	filesTab: { id: 'app.instance.tab.files', defaultMessage: 'Files' },
 	screenshotsTab: { id: 'app.instance.tab.screenshots', defaultMessage: 'Screenshots' },
-	worldsTab: { id: 'app.instance.tab.worlds', defaultMessage: 'Worlds' },
+	quickplayTab: { id: 'app.instance.tab.quickplay', defaultMessage: 'Quickplay' },
 	logsTab: { id: 'app.instance.tab.logs', defaultMessage: 'Logs' },
 	shareTab: { id: 'app.instance.tab.share', defaultMessage: 'Share' },
-	shortcutCreated: {
-		id: 'app.instance.shortcut.created',
-		defaultMessage: 'Shortcut created',
-	},
-	shortcutCreationError: {
-		id: 'app.instance.shortcut.creation-error',
-		defaultMessage: 'Error creating shortcut',
-	},
 })
 
 const router = useRouter()
@@ -296,19 +286,10 @@ const cfLinkQuery = useQuery(
 )
 const cfLink = computed(() => cfLinkQuery.data.value ?? null)
 
-const {
-	hiddenIds: hiddenInstanceIds,
-	canHide: canHideInstance,
-	hide: hideInstance,
-	show: showInstance,
-} = useHiddenInstances()
-const hiddenFromLibrary = computed(
-	() => !!instance.value && hiddenInstanceIds.value.has(instance.value.id),
+const { target: contentHeaderTarget, browseTransition } = useContentHeaderHost(
+	(route) => route.path.startsWith('/browse') && route.query.i === instanceId.value,
 )
-const toggleHiddenFromLibrary = () => {
-	if (!instance.value) return
-	void (hiddenFromLibrary.value ? showInstance : hideInstance)(instance.value.id)
-}
+
 async function invalidateContent(targetInstanceId: string) {
 	await Promise.all([
 		queryClient.invalidateQueries({ queryKey: instanceKeys.content(targetInstanceId) }),
@@ -456,7 +437,6 @@ const updateToPlayModal = ref<InstanceType<typeof UpdateToPlayModal>>()
 const sharedInstanceUpdateModal = ref<InstanceType<typeof SharedInstanceUpdateModal>>()
 const sharedInstanceReportModal = ref<InstanceType<typeof SharedInstanceInstallModal>>()
 const deleteConfirmModal = ref<InstanceType<typeof ConfirmDeleteInstanceModal>>()
-const settingsModal = ref<InstanceType<typeof InstanceSettingsModal>>()
 const selectedInstanceToDelete = ref<GameInstance | null>(null)
 const hiddenSharedInstanceUpdateKey = ref<string | null>(null)
 
@@ -591,13 +571,14 @@ const basePath = computed(() => `/instance/${encodeURIComponent(instanceId.value
  * - `'scroll'` (default): the whole instance page scrolls inside `.app-viewport`. This lets
  *   `position: sticky` children (and the viewport-rooted `IntersectionObserver` used by
  *   `useStickyObserver`) work correctly.
- * - `'fixed'`: the header + tabs are pinned and only the tab body scrolls in its own container.
- *   Used by tabs whose content (e.g. the log console) needs a bounded height to resolve `h-full`.
+ * - `'fill'`: the page is at least as tall as the viewport and the tab body stretches to fill the
+ *   remaining space with `flex-1`. Content that sets a minimum height (e.g. the log console) can
+ *   grow past the viewport, in which case the whole page scrolls like `'scroll'`.
  */
-const renderMode = computed<'scroll' | 'fixed'>(() =>
-	route.meta.renderMode === 'fixed' ? 'fixed' : 'scroll',
+const renderMode = computed<'scroll' | 'fill'>(() =>
+	route.meta.renderMode === 'fill' ? 'fill' : 'scroll',
 )
-const isFixedRender = computed(() => renderMode.value === 'fixed')
+const isFillRender = computed(() => renderMode.value === 'fill')
 const currentUserCanUseSharedInstances = sharedInstanceState.currentUserCanUseSharedInstances
 const showShareTab = computed(() => {
 	const linkType = instance.value?.link?.type
@@ -638,9 +619,9 @@ const tabs = computed(() => {
 
 	if (appSettings.showWorldsTabInInstances) {
 		instanceTabs.push({
-			label: formatMessage(messages.worldsTab),
+			label: formatMessage(messages.quickplayTab),
 			href: `${basePath.value}/worlds`,
-			icon: GlobeIcon,
+			icon: PlayIcon,
 		})
 	}
 
@@ -682,7 +663,7 @@ const launchInstance = async (address?: string) => {
 	loading.value = true
 	try {
 		await instanceLaunch.run(currentInstance.id, async () => {
-			if (address) await start_join_server(currentInstance.id, address)
+			if (address) await startJoinServer(currentInstance.id, address)
 			else await run(currentInstance.id)
 			await processesQuery.refetch()
 		})
@@ -844,8 +825,21 @@ const handlePlayServer = async () => {
 }
 
 function openSettings(tab?: number) {
-	settingsModal.value?.show(tab)
+	if (!instance.value) return
+	openInstanceSettings(instance.value, tab)
 }
+
+watch(
+	[instance, () => route.query.settings],
+	([currentInstance, settings]) => {
+		if (!currentInstance || settings !== 'true' || !route.path.startsWith('/instance/')) return
+		openInstanceSettings(currentInstance)
+		const query = { ...route.query }
+		delete query.settings
+		void router.replace({ path: route.path, query, hash: route.hash })
+	},
+	{ flush: 'post' },
+)
 
 async function browseContent(projectType?: string) {
 	const currentInstance = instance.value
@@ -882,25 +876,6 @@ const repairInstance = async () => {
 		await install_existing_instance(currentInstance.id, false).catch((error) =>
 			handleError(toError(error)),
 		)
-	}
-}
-
-const createShortcut = async () => {
-	if (!instance.value || instance.value.launch_blocked) return
-	try {
-		const shortcutPath = await createInstanceShortcut(instance.value.name, instance.value.id)
-		if (!shortcutPath) return
-
-		addNotification({
-			type: 'success',
-			title: formatMessage(messages.shortcutCreated),
-		})
-	} catch (error: unknown) {
-		addNotification({
-			type: 'error',
-			title: formatMessage(messages.shortcutCreationError),
-			text: `${error}`,
-		})
 	}
 }
 
@@ -943,9 +918,10 @@ async function deleteSelectedInstance() {
 }
 
 const handleRightClick = (event: MouseEvent) => {
-	const canAddContent = !instance.value?.content_locked
+	const currentInstance = instance.value
+	if (!currentInstance) return
 
-	options.value?.open(event, [
+	options.value?.open(event, () => [
 		{
 			id: 'stop',
 			label: formatMessage(messages.stop),
@@ -968,45 +944,19 @@ const handleRightClick = (event: MouseEvent) => {
 			id: 'play',
 			label: formatMessage(messages.play),
 			icon: PlayIcon,
-			shown: !playing.value && canAddContent,
+			shown: !playing.value && !currentInstance.content_locked,
 			tone: 'brand',
 			action: () => void startInstance(),
 		},
-		{
-			id: 'add_content',
-			label: formatMessage(messages.addContent),
-			icon: PlusIcon,
-			shown: canAddContent,
-			action: () => void browseContent(instance.value?.loader === 'vanilla' ? 'datapack' : 'mod'),
-		},
-		{ type: 'divider', shown: canAddContent },
+		{ type: 'divider' },
 		{
 			id: 'edit',
 			label: formatMessage(messages.edit),
 			icon: EditIcon,
 			action: openSettings,
 		},
-		{
-			id: 'open_folder',
-			label: formatMessage(messages.openFolder),
-			icon: FolderOpenIcon,
-			action: () => {
-				if (instance.value) void showInstanceInFolder(instance.value.id)
-			},
-		},
-		{
-			id: 'copy_path',
-			label: formatMessage(messages.copyPath),
-			icon: ClipboardCopyIcon,
-			action: () => void copyInstancePath(),
-		},
+		getOpenFolderOption(currentInstance.id, () => showInstanceInFolder(currentInstance.id)),
 	])
-}
-
-const copyInstancePath = async () => {
-	if (!instance.value) return
-	const fullPath = await get_full_path(instance.value.id)
-	await navigator.clipboard.writeText(fullPath)
 }
 
 provideInstancePage({

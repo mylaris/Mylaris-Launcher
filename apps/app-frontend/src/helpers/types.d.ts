@@ -225,6 +225,7 @@ export type AppSettings = {
 	default_page: 'Home' | 'Library'
 	collapsed_navigation: boolean
 	advanced_rendering: boolean
+	app_zoom: number
 	native_decorations: boolean
 	worlds_in_home: boolean
 	sync_theme_across_devices: boolean
@@ -255,6 +256,7 @@ export type AppSettings = {
 	friends_online_collapsed: boolean
 	friends_offline_collapsed: boolean
 	friends_pending_collapsed: boolean
+	friends_requests_collapsed: boolean
 	refocus_on_game_close: boolean
 	compact_instance_cards: boolean
 	show_play_time: boolean

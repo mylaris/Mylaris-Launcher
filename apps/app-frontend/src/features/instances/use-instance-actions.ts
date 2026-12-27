@@ -16,7 +16,6 @@ export type InstanceCard = {
 	playing: boolean
 	play: (event: MouseEvent | null) => Promise<void>
 	stop: (event: MouseEvent | null) => Promise<void>
-	addContent: () => Promise<void>
 	seeInstance: () => Promise<void>
 	openFolder: () => Promise<void>
 }
@@ -90,14 +89,6 @@ export function useInstanceActions(
 		await showInstanceInFolder(instance.value.id)
 	}
 
-	const addContent = async () => {
-		if (instance.value.content_locked || installing.value || modLoading.value) return
-		await navigate({
-			path: `/browse/${instance.value.loader === 'vanilla' ? 'datapack' : 'mod'}`,
-			query: { i: instance.value.id },
-		})
-	}
-
 	useAppEvent('process', (event) => {
 		if (event.instance_id === instance.value.id) {
 			currentEvent.value = event.event
@@ -112,7 +103,6 @@ export function useInstanceActions(
 		playing: playing.value,
 		play,
 		stop,
-		addContent,
 		seeInstance,
 		openFolder,
 	}))
@@ -128,7 +118,6 @@ export function useInstanceActions(
 		stop,
 		seeInstance,
 		openFolder,
-		addContent,
 		card,
 	}
 }

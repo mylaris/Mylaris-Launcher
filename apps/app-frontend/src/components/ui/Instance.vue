@@ -126,20 +126,11 @@ const openFolder = async () => {
 	await showInstanceInFolder(props.instance.id)
 }
 
-const addContent = async () => {
-	if (props.instance.content_locked || installing.value || modLoading.value) return
-	await router.push({
-		path: `/browse/${props.instance.loader === 'vanilla' ? 'datapack' : 'mod'}`,
-		query: { i: props.instance.id },
-	})
-}
-
 defineExpose({
 	play,
 	stop,
 	seeInstance,
 	openFolder,
-	addContent,
 	instance: props.instance,
 })
 
@@ -158,7 +149,7 @@ useAppEvent('process', (e) => {
 <template>
 	<template v-if="compact">
 		<div
-			class="card-shadow grid grid-cols-[auto_1fr_auto] bg-bg-raised rounded-xl p-3 pl-4 gap-2 cursor-pointer hover:brightness-90 transition-all"
+			class="card-surface border-0 grid grid-cols-[auto_1fr_auto] bg-bg-raised rounded-xl p-3 pl-4 gap-2 cursor-pointer hover:brightness-90 transition-all"
 			@click="seeInstance"
 		>
 			<Avatar
@@ -219,7 +210,7 @@ useAppEvent('process', (e) => {
 	</template>
 	<div v-else>
 		<div
-			class="button-base bg-bg-raised p-4 rounded-xl flex gap-3 group"
+			class="card-surface group flex cursor-pointer gap-3 rounded-xl border-0 bg-bg-raised p-4 transition-[filter,transform] hover:brightness-[--hover-brightness] focus-visible:brightness-[--hover-brightness] active:scale-95"
 			@click="seeInstance"
 		>
 			<div class="relative flex items-center justify-center">
@@ -240,7 +231,7 @@ useAppEvent('process', (e) => {
 						size="xl"
 						:label="formatMessage(messages.stop)"
 						:class="{ 'scale-100 opacity-100': playing }"
-						class="transition-all scale-75 origin-bottom opacity-0 card-shadow"
+						class="transition-all scale-75 origin-bottom opacity-0 shadow-card"
 						@click="(e) => stop(e)"
 					>
 						<StopCircleIcon />
@@ -258,7 +249,7 @@ useAppEvent('process', (e) => {
 						color="brand"
 						size="xl"
 						:label="formatMessage(messages.repair)"
-						class="transition-all scale-75 group-hover:scale-100 group-focus-within:scale-100 origin-bottom opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 card-shadow"
+						class="transition-all scale-75 group-hover:scale-100 group-focus-within:scale-100 origin-bottom opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 shadow-card"
 						@click="(e) => repair(e)"
 					>
 						<DownloadIcon />
@@ -270,7 +261,7 @@ useAppEvent('process', (e) => {
 						color="brand"
 						size="xl"
 						:label="formatMessage(messages.play)"
-						class="transition-all scale-75 group-hover:scale-100 group-focus-within:scale-100 origin-bottom opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 card-shadow"
+						class="transition-all scale-75 group-hover:scale-100 group-focus-within:scale-100 origin-bottom opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 shadow-card"
 						@click="(e) => play(e)"
 					>
 						<PlayIcon class="translate-x-[2px]" />
