@@ -11,23 +11,21 @@ import {
 	useVIntl,
 } from '@modrinth/ui'
 import { useQuery } from '@tanstack/vue-query'
-import dayjs from 'dayjs'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 
 import NavButton from '@/components/ui/NavButton.vue'
-import { useAppEvent } from '@/composables/use-app-event'
 import { useAppSettings } from '@/composables/use-app-settings.ts'
 import { handleSevereError } from '@/composables/use-error.js'
 import {
 	QUICK_INSTANCE_LIMIT_MAX,
 	useQuickInstanceLimit,
 } from '@/composables/use-quick-instance-limit.ts'
+import { useRunningProcesses } from '@/composables/use-running-processes'
 import { instanceListQueryOptions } from '@/features/instances/queries'
 import { useInstanceMenu } from '@/features/instances/use-instance-menu'
 import { useHiddenInstances } from '@/features/library/hidden-instances/use-hidden-instances'
 import { getInstanceIconUrl, kill, run } from '@/helpers/instance'
-import { get_all } from '@/helpers/process'
 import { showInstanceInFolder } from '@/helpers/utils'
 
 const ITEM_SIZE = 52
@@ -58,7 +56,12 @@ function isInstanceBrowseRoute(route, instanceId) {
 
 const instanceOptions = ref()
 const { getInstanceOptions } = useInstanceMenu()
-const runningInstances = ref([])
+const { runningInstanceIds } = useRunningProcesses()
+const parseTimestamp = (val) => {
+	if (!val) return 0
+	const ts = Date.parse(val)
+	return Number.isNaN(ts) ? 0 : ts
+}
 
 const { formatMessage } = useVIntl()
 
@@ -71,16 +74,10 @@ const allInstances = computed(() =>
 	(instancesQuery.data.value ?? [])
 		.filter((instance) => !hiddenIds.value.has(instance.id))
 		.sort((a, b) => {
-			const dateACreated = dayjs(a.created)
-			const dateAPlayed = a.last_played ? dayjs(a.last_played) : dayjs(0)
+			const dateA = Math.max(parseTimestamp(a.created), parseTimestamp(a.last_played))
+			const dateB = Math.max(parseTimestamp(b.created), parseTimestamp(b.last_played))
 
-			const dateBCreated = dayjs(b.created)
-			const dateBPlayed = b.last_played ? dayjs(b.last_played) : dayjs(0)
-
-			const dateA = dateACreated.isAfter(dateAPlayed) ? dateACreated : dateAPlayed
-			const dateB = dateBCreated.isAfter(dateBPlayed) ? dateBCreated : dateBPlayed
-
-			if (dateA.isSame(dateB)) {
+			if (dateA === dateB) {
 				return a.name.localeCompare(b.name)
 			}
 
@@ -252,14 +249,11 @@ const onDividerPointerUp = (event) => {
 
 await instancesQuery.suspense().catch(handleError)
 
-useAppEvent('process', checkProcesses)
-
 onMounted(() => {
 	resizeObserver = new ResizeObserver(updateMaxAuto)
 	resizeObserver.observe(container.value)
 	resizeObserver.observe(footer.value)
 	updateMaxAuto()
-	checkProcesses()
 })
 
 onUnmounted(() => {
@@ -295,11 +289,6 @@ const dividerTooltip = computed(() => {
 	return formatMessage(visibleCount.value === 0 ? messages.dragShowTooltip : messages.dragTooltip)
 })
 
-async function checkProcesses() {
-	const processes = (await get_all().catch(handleError)) ?? []
-	runningInstances.value = processes.map((process) => process.instance_id)
-}
-
 async function playInstance(instance) {
 	if (instance.launch_blocked || instance.install_stage.includes('installing')) return
 	await run(instance.id).catch((err) => handleSevereError(err, { instanceId: instance.id }))
@@ -318,7 +307,7 @@ function openContextMenu(event, instance) {
 	instanceOptions.value?.open(event, () =>
 		getInstanceOptions({
 			instance,
-			playing: runningInstances.value.includes(instance.id),
+			playing: runningInstanceIds.value.has(instance.id),
 			play: () => playInstance(instance),
 			stop: () => stopInstance(instance),
 			seeInstance: () => seeInstance(instance),

@@ -142,14 +142,15 @@ import {
 	useVIntl,
 } from '@modrinth/ui'
 import { convertFileSrc } from '@tauri-apps/api/core'
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 
 import AppUpdateButton from '@/components/ui/app-update-button/index.vue'
 import DownloadManager from '@/components/ui/download-manager/index.vue'
 import { useAppEvent } from '@/composables/use-app-event'
+import { useRunningProcesses } from '@/composables/use-running-processes'
 import { get_many as getInstances } from '@/helpers/instance'
-import { get_all as getRunningProcesses, kill as killProcess } from '@/helpers/process'
+import { kill as killProcess } from '@/helpers/process'
 import type { LoadingBar } from '@/helpers/state'
 import { progress_bars_list } from '@/helpers/state'
 import type { GameInstance } from '@/helpers/types'
@@ -246,23 +247,29 @@ function toggleDownloadNotifications(): void {
 	}
 }
 
+const { runningProcesses, refreshRunningProcesses } = useRunningProcesses()
 const currentProcesses = ref<RunningProcess[]>([])
 const selectedProcess = ref<RunningProcess | undefined>()
+let processSyncSeq = 0
 
-const refresh = async () => {
-	const processes = ((await getRunningProcesses().catch((error) => {
-		handleError(error)
-		return []
-	})) ?? []) as Array<{ uuid: string; instance_id: string }>
-	const instanceIds = processes.map((process) => process.instance_id)
-	const instances: GameInstance[] = await getInstances(instanceIds).catch((error) => {
+const syncProcessesFromStore = async (processes: Array<{ uuid: string; instance_id: string }>) => {
+	const seq = ++processSyncSeq
+	if (processes.length === 0) {
+		currentProcesses.value = []
+		selectedProcess.value = undefined
+		return
+	}
+	const uniqueInstanceIds = Array.from(new Set(processes.map((process) => process.instance_id)))
+	const instances: GameInstance[] = await getInstances(uniqueInstanceIds).catch((error) => {
 		handleError(error)
 		return []
 	})
+	if (seq !== processSyncSeq || isUnmounted) return
 
+	const instanceById = new Map(instances.map((item) => [item.id, item]))
 	currentProcesses.value = processes
 		.map((process) => {
-			const instance = instances.find((item) => process.instance_id === item.id)
+			const instance = instanceById.get(process.instance_id)
 			if (!instance) {
 				return null
 			}
@@ -272,12 +279,21 @@ const refresh = async () => {
 			}
 		})
 		.filter((process): process is RunningProcess => process !== null)
-	if (!selectedProcess.value || !currentProcesses.value.includes(selectedProcess.value)) {
+	if (
+		!selectedProcess.value ||
+		!currentProcesses.value.some((p) => p.uuid === selectedProcess.value?.uuid)
+	) {
 		selectedProcess.value = currentProcesses.value[0]
 	}
 }
 
-await refresh()
+watch(
+	runningProcesses,
+	(processes) => {
+		void syncProcessesFromStore(processes)
+	},
+	{ immediate: true },
+)
 
 const offline = ref(!navigator.onLine)
 function handleOffline() {
@@ -292,17 +308,13 @@ onMounted(() => {
 	window.addEventListener('online', handleOnline)
 })
 
-useAppEvent('process', async () => {
-	await refresh()
-})
-
 const stop = async (process: RunningProcess) => {
 	try {
 		await killProcess(process.uuid).catch(handleError)
 	} catch (e) {
 		console.error(e)
 	}
-	await refresh()
+	await refreshRunningProcesses()
 }
 
 function goToTerminal(instanceId?: string) {

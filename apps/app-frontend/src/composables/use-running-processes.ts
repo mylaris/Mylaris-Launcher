@@ -8,6 +8,7 @@ interface RunningProcessInfo {
 	instance_id: string
 }
 
+const runningProcesses = ref<RunningProcessInfo[]>([])
 const runningInstanceCounts = ref<Map<string, number>>(new Map())
 const runningInstanceIds = computed(() => new Set(runningInstanceCounts.value.keys()))
 let initialized = false
@@ -28,6 +29,7 @@ export async function refreshRunningProcesses(): Promise<void> {
 			for (const process of processes) {
 				counts.set(process.instance_id, (counts.get(process.instance_id) ?? 0) + 1)
 			}
+			runningProcesses.value = processes
 			runningInstanceCounts.value = counts
 			initialized = true
 		} catch (error) {
@@ -85,6 +87,7 @@ export function useRunningProcesses(events: AppEvents = injectAppEvents()) {
 	}
 
 	return {
+		runningProcesses,
 		runningInstanceIds,
 		runningInstanceCounts,
 		isInstanceRunning,

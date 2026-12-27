@@ -508,10 +508,19 @@ const blockedSummary = ref('')
 const claimingDownloads = ref(false)
 let downloadsWatcherTimer: ReturnType<typeof setInterval> | null = null
 let downloadsWatcherInFlight = false
+let blockedOpenTimers: ReturnType<typeof setTimeout>[] = []
 let isUnmounted = false
 let activeUnlisten: UnlistenFn | null = null
 
+function clearBlockedOpenTimers() {
+	for (const timer of blockedOpenTimers) {
+		clearTimeout(timer)
+	}
+	blockedOpenTimers = []
+}
+
 function stopDownloadsWatcher() {
+	clearBlockedOpenTimers()
 	if (downloadsWatcherTimer) {
 		clearInterval(downloadsWatcherTimer)
 		downloadsWatcherTimer = null
@@ -569,9 +578,15 @@ function openBlockedModal(files: CfBlockedFile[], summary: string, targetInstanc
 }
 
 function openAllBlockedInBrowser() {
-	for (const item of blockedFiles.value) {
-		void openUrl(item.downloadPageUrl)
-	}
+	clearBlockedOpenTimers()
+	blockedFiles.value.forEach((item, idx) => {
+		const timer = setTimeout(() => {
+			if (!isUnmounted) {
+				openExternalPage(item.downloadPageUrl)
+			}
+		}, idx * 250)
+		blockedOpenTimers.push(timer)
+	})
 }
 
 function openExternalPage(url?: string | null) {

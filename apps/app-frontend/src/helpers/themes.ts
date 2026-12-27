@@ -10,8 +10,8 @@ export async function getThemesDir(): Promise<string> {
 	return await invoke('plugin:themes|themes_get_dir')
 }
 
-export async function listThemeFiles(): Promise<ThemeFile[]> {
-	return await invoke('plugin:themes|themes_list')
+export async function listThemeFiles(onlyFiles?: string[]): Promise<ThemeFile[]> {
+	return await invoke('plugin:themes|themes_list', onlyFiles !== undefined ? { onlyFiles } : {})
 }
 
 export async function saveThemeFile(fileName: string, content: string): Promise<string> {

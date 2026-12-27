@@ -61,7 +61,7 @@ import { fetch as tauriFetch } from '@tauri-apps/plugin-http'
 import { openUrl } from '@tauri-apps/plugin-opener'
 import { type } from '@tauri-apps/plugin-os'
 import { saveWindowState, StateFlags } from '@tauri-apps/plugin-window-state'
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { RouterView, useRoute, useRouter } from 'vue-router'
 
 import { getReusableStoredAccount } from '@/app/runtime/reusable-stored-account'
@@ -112,7 +112,9 @@ import SharedInstanceLockNotice from '@/features/instances/SharedInstanceLockNot
 import { maxMemoryQueryOptions } from '@/features/java/queries'
 import SharedInstanceModals from '@/features/library/shared-instances/SharedInstanceModals.vue'
 import { provideMinecraftAccounts } from '@/features/minecraft-accounts/context'
-import AppSettingsModal from '@/features/settings/app-settings-modal/index.vue'
+const AppSettingsModal = defineAsyncComponent(
+	() => import('@/features/settings/app-settings-modal/index.vue'),
+)
 import { provideSettingsActions } from '@/features/settings/settings-actions'
 import { getAccountAppearance, rememberAccountAppearance } from '@/helpers/account-appearance.ts'
 import {
@@ -958,13 +960,36 @@ const updateToPlayModal = ref()
 
 const modrinthLoginModal = ref()
 const appSettingsModal = ref()
+const appSettingsMounted = ref(false)
+
+async function withAppSettingsModal(fn) {
+	if (!appSettingsMounted.value) {
+		appSettingsMounted.value = true
+	}
+	await nextTick()
+	if (!appSettingsModal.value) {
+		await new Promise((resolve) => {
+			const stop = watch(
+				appSettingsModal,
+				(val) => {
+					if (val) {
+						stop()
+						resolve()
+					}
+				},
+				{ immediate: true },
+			)
+		})
+	}
+	fn(appSettingsModal.value)
+}
 
 const settingsActions = provideSettingsActions({
-	openSettings: () => appSettingsModal.value?.show(),
-	openProfile: () => appSettingsModal.value?.showProfile(),
-	openFeatureFlags: () => appSettingsModal.value?.showFeatureFlags(),
-	openSyncedOptions: () => appSettingsModal.value?.showSyncedOptions(),
-	openInstanceDefaults: (tab) => appSettingsModal.value?.showInstanceDefaults(tab),
+	openSettings: () => void withAppSettingsModal((m) => m.show()),
+	openProfile: () => void withAppSettingsModal((m) => m.showProfile()),
+	openFeatureFlags: () => void withAppSettingsModal((m) => m.showFeatureFlags()),
+	openSyncedOptions: () => void withAppSettingsModal((m) => m.showSyncedOptions()),
+	openInstanceDefaults: (tab) => void withAppSettingsModal((m) => m.showInstanceDefaults(tab)),
 })
 
 watch(incompatibilityWarningModal, (modal) => {
@@ -2006,7 +2031,7 @@ provideAppUpdateDownloadProgress(appUpdateDownload)
 				</span>
 			</div>
 		</Transition>
-		<AppSettingsModal ref="appSettingsModal" />
+		<AppSettingsModal v-if="appSettingsMounted" ref="appSettingsModal" />
 		<Suspense>
 			<ModrinthAccountRequiredModal ref="modrinthLoginModal" :request-auth="requestModrinthAuth" />
 		</Suspense>

@@ -935,7 +935,7 @@ async function runSearch() {
 				: []
 		const categoriesFilter = selectedCategoryIds.value
 
-		const response = await cfSearch({
+		const searchParams = {
 			query: queryTrimmed || null,
 			classId: currentClassId.value,
 			gameVersions: gameVersionsFilter.length > 0 ? gameVersionsFilter : null,
@@ -945,6 +945,11 @@ async function runSearch() {
 			sortOrder: selectedSortOrder.value,
 			index: pageIndex.value * pageSize,
 			pageSize,
+		}
+		const response = await queryClient.fetchQuery({
+			queryKey: ['cf-search', searchParams],
+			queryFn: () => cfSearch(searchParams),
+			staleTime: 60_000,
 		})
 		if (seq !== searchRequestSeq) return
 		results.value = response.data
@@ -971,6 +976,11 @@ async function saveCandidateApiKey(rawKey: string | null, options: { auto?: bool
 		const status = await cfSetApiKey(rawKey)
 		keyStatus.value = status
 		apiKeyInput.value = ''
+		await Promise.all([
+			queryClient.invalidateQueries({ queryKey: ['cf-search'] }),
+			queryClient.invalidateQueries({ queryKey: ['cf-mod-files'] }),
+			queryClient.invalidateQueries({ queryKey: ['cf-mod-description'] }),
+		])
 
 		if (status.configured) {
 			awaitingConsoleReturn.value = false
@@ -1280,15 +1290,26 @@ async function openProjectDetails(mod: CfMod) {
 	loadingFiles.value = true
 	loadingDescription.value = true
 	try {
+		const gameVersion = singleGameVersionFilter.value
+		const modLoaderType = singleLoaderFilter.value
 		const [filesRes, desc] = await Promise.all([
-			cfGetModFiles({
-				modId: mod.id,
-				gameVersion: singleGameVersionFilter.value,
-				modLoaderType: singleLoaderFilter.value,
-				index: 0,
-				pageSize: 30,
+			queryClient.fetchQuery({
+				queryKey: ['cf-mod-files', mod.id, gameVersion ?? '', modLoaderType ?? 0, 30],
+				queryFn: () =>
+					cfGetModFiles({
+						modId: mod.id,
+						gameVersion,
+						modLoaderType,
+						index: 0,
+						pageSize: 30,
+					}),
+				staleTime: 5 * 60_000,
 			}),
-			cfGetModDescription(mod.id),
+			queryClient.fetchQuery({
+				queryKey: ['cf-mod-description', mod.id],
+				queryFn: () => cfGetModDescription(mod.id),
+				staleTime: 5 * 60_000,
+			}),
 		])
 		modFiles.value = filesRes.data
 		modDescription.value = desc
@@ -1401,12 +1422,19 @@ async function installModProject(mod: CfMod, specificFileId?: number) {
 	let targetFileId = specificFileId
 	if (!targetFileId) {
 		try {
-			const filesRes = await cfGetModFiles({
-				modId: mod.id,
-				gameVersion: singleGameVersionFilter.value,
-				modLoaderType: singleLoaderFilter.value,
-				index: 0,
-				pageSize: 10,
+			const gameVersion = singleGameVersionFilter.value
+			const modLoaderType = singleLoaderFilter.value
+			const filesRes = await queryClient.fetchQuery({
+				queryKey: ['cf-mod-files', mod.id, gameVersion ?? '', modLoaderType ?? 0, 30],
+				queryFn: () =>
+					cfGetModFiles({
+						modId: mod.id,
+						gameVersion,
+						modLoaderType,
+						index: 0,
+						pageSize: 30,
+					}),
+				staleTime: 5 * 60_000,
 			})
 			const bestFile = filesRes.data[0] ?? mod.latestFiles[0]
 			if (!bestFile) {

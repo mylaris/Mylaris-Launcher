@@ -334,10 +334,19 @@ watch(
 	{ deep: true },
 )
 
-async function refreshLocalThemes(): Promise<void> {
+async function refreshLocalThemes(onlyEnabled = false): Promise<void> {
 	loading.value = true
 	try {
-		const [dir, files] = await Promise.all([getThemesDir(), listThemeFiles()])
+		if (onlyEnabled && enabledFiles.value.length === 0) {
+			localThemes.value = []
+			applyLocalThemeStyles()
+			return
+		}
+		const requested = onlyEnabled ? [...enabledFiles.value] : undefined
+		const [dir, files] = await Promise.all([
+			themesDir.value ? Promise.resolve(themesDir.value) : getThemesDir(),
+			listThemeFiles(requested),
+		])
 		themesDir.value = dir
 		localThemes.value = files.map((file) => ({
 			...file,
@@ -345,7 +354,14 @@ async function refreshLocalThemes(): Promise<void> {
 		}))
 
 		const existingNames = new Set(files.map((f) => f.file_name))
-		enabledFiles.value = enabledFiles.value.filter((name) => existingNames.has(name))
+		if (onlyEnabled) {
+			const requestedSet = new Set(requested ?? [])
+			enabledFiles.value = enabledFiles.value.filter(
+				(name) => !requestedSet.has(name) || existingNames.has(name),
+			)
+		} else {
+			enabledFiles.value = enabledFiles.value.filter((name) => existingNames.has(name))
+		}
 		applyLocalThemeStyles()
 	} finally {
 		loading.value = false
@@ -421,7 +437,7 @@ async function initCustomThemes(): Promise<void> {
 		}
 	}
 	try {
-		await refreshLocalThemes()
+		await refreshLocalThemes(true)
 	} catch (error) {
 		console.warn('Failed to load local custom themes:', error)
 	}

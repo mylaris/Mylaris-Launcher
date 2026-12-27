@@ -1,6 +1,6 @@
 //! CurseForge API client and installer for Mylaris Launcher.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet};
 use std::io::{Cursor, Read};
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, OnceLock};
@@ -1333,81 +1333,150 @@ async fn install_mod_file_resolved(
         let mut visited_mods = HashSet::new();
         visited_mods.insert(mod_id);
 
-        let mut queue: VecDeque<(u64, usize)> = file
+        let mut current_level: Vec<u64> = file
             .dependencies
             .iter()
             .filter(|d| d.relation_type == RELATION_REQUIRED_DEPENDENCY)
             .filter(|d| visited_mods.insert(d.mod_id))
-            .map(|d| (d.mod_id, 1))
+            .map(|d| d.mod_id)
             .collect();
 
-        while let Some((dep_mod_id, depth)) = queue.pop_front() {
-            if installed_dependencies.len() + blocked_files.len()
-                >= MAX_DEPENDENCY_COUNT
-            {
+        let api_key_opt = require_api_key().await.ok();
+
+        for depth in 1..=MAX_DEPENDENCY_DEPTH {
+            if current_level.is_empty() {
                 break;
             }
-            let Some(dep_file) =
-                fetch_best_dependency_file(dep_mod_id, &gv, cf_loader_id).await
-            else {
-                continue;
-            };
-
-            let dep_file_lower = dep_file.file_name.to_ascii_lowercase();
-            if existing_filenames.contains(&dep_file_lower) {
-                continue;
+            let remaining = MAX_DEPENDENCY_COUNT
+                .saturating_sub(installed_dependencies.len() + blocked_files.len());
+            if remaining == 0 {
+                break;
             }
-            existing_filenames.insert(dep_file_lower);
+            current_level.truncate(remaining);
 
-            let dep_mod = get_mod(dep_mod_id).await.ok();
-            let dep_label = dep_mod
-                .as_ref()
-                .map(|m| m.name.clone())
-                .unwrap_or_else(|| dep_file.file_name.clone());
-
-            match download_cf_or_modrinth_mirror(
-                &dep_file,
-                dep_mod.as_ref(),
-                dep_mod_id,
+            let resolved_files = futures::stream::iter(
+                current_level.into_iter().map(|dep_mod_id| {
+                    let gv_ref = gv.as_str();
+                    async move {
+                        let dep_file =
+                            fetch_best_dependency_file(dep_mod_id, gv_ref, cf_loader_id)
+                                .await;
+                        (dep_mod_id, dep_file)
+                    }
+                }),
             )
-            .await
-            {
-                Ok(Ok((dep_bytes, dep_mirrored))) => {
-                    if dep_mirrored {
-                        mirrored_from_modrinth += 1;
-                    }
-                    let cid = dep_mod
-                        .as_ref()
-                        .and_then(|m| m.class_id)
-                        .unwrap_or(CLASS_MODS);
-                    if add_bytes_to_instance(
-                        instance_id,
-                        &dep_file.file_name,
-                        dep_bytes,
-                        Some(cid),
-                        state,
-                    )
-                    .await
-                    .is_ok()
-                    {
-                        installed_dependencies.push(dep_label);
-                    }
+            .buffer_unordered(6)
+            .collect::<Vec<_>>()
+            .await;
+
+            let mut to_install: Vec<(u64, CfFile)> = Vec::new();
+            for (dep_mod_id, dep_file_opt) in resolved_files {
+                let Some(dep_file) = dep_file_opt else {
+                    continue;
+                };
+                let dep_file_lower = dep_file.file_name.to_ascii_lowercase();
+                if !existing_filenames.insert(dep_file_lower) {
+                    continue;
                 }
-                Ok(Err(dep_blocked)) => {
-                    blocked_files.push(dep_blocked);
-                }
-                Err(_) => continue,
+                to_install.push((dep_mod_id, dep_file));
+            }
+            if to_install.is_empty() {
+                break;
             }
 
-            if depth < MAX_DEPENDENCY_DEPTH {
-                for nested in &dep_file.dependencies {
-                    if nested.relation_type == RELATION_REQUIRED_DEPENDENCY
-                        && visited_mods.insert(nested.mod_id)
+            let mut dep_mods_by_id: HashMap<u64, CfMod> = HashMap::new();
+            if let Some(ref api_key) = api_key_opt {
+                let dep_ids: Vec<u64> =
+                    to_install.iter().map(|(id, _)| *id).collect();
+                let url = format!("{CURSEFORGE_API_BASE}/v1/mods");
+                for chunk in dep_ids.chunks(200) {
+                    let body = serde_json::json!({ "modIds": chunk });
+                    if let Ok(resp) = REQWEST_CLIENT
+                        .post(&url)
+                        .header("x-api-key", api_key)
+                        .header("Accept", "application/json")
+                        .json(&body)
+                        .send()
+                        .await
+                        && resp.status().is_success()
+                        && let Ok(wrapper) = resp.json::<serde_json::Value>().await
+                        && let Some(arr) =
+                            wrapper.get("data").and_then(|d| d.as_array())
                     {
-                        queue.push_back((nested.mod_id, depth + 1));
+                        for item in arr {
+                            if let Ok(m) =
+                                serde_json::from_value::<CfMod>(item.clone())
+                            {
+                                dep_mods_by_id.insert(m.id, m);
+                            }
+                        }
                     }
                 }
             }
+
+            let dep_mods_ref = &dep_mods_by_id;
+            let download_outcomes = futures::stream::iter(
+                to_install.into_iter().map(|(dep_mod_id, dep_file)| async move {
+                    let dep_mod = dep_mods_ref.get(&dep_mod_id);
+                    let dl = download_cf_or_modrinth_mirror(
+                        &dep_file,
+                        dep_mod,
+                        dep_mod_id,
+                    )
+                    .await;
+                    (dep_mod_id, dep_file, dl)
+                }),
+            )
+            .buffer_unordered(4)
+            .collect::<Vec<_>>()
+            .await;
+
+            let mut next_level: Vec<u64> = Vec::new();
+            for (dep_mod_id, dep_file, dl_res) in download_outcomes {
+                let dep_mod = dep_mods_by_id.get(&dep_mod_id);
+                let dep_label = dep_mod
+                    .map(|m| m.name.clone())
+                    .unwrap_or_else(|| dep_file.file_name.clone());
+
+                match dl_res {
+                    Ok(Ok((dep_bytes, dep_mirrored))) => {
+                        if dep_mirrored {
+                            mirrored_from_modrinth += 1;
+                        }
+                        let cid = dep_mod
+                            .and_then(|m| m.class_id)
+                            .unwrap_or(CLASS_MODS);
+                        if add_bytes_to_instance(
+                            instance_id,
+                            &dep_file.file_name,
+                            dep_bytes,
+                            Some(cid),
+                            state,
+                        )
+                        .await
+                        .is_ok()
+                        {
+                            installed_dependencies.push(dep_label);
+                        }
+                    }
+                    Ok(Err(dep_blocked)) => {
+                        blocked_files.push(dep_blocked);
+                    }
+                    Err(_) => continue,
+                }
+
+                if depth < MAX_DEPENDENCY_DEPTH {
+                    for nested in &dep_file.dependencies {
+                        if nested.relation_type == RELATION_REQUIRED_DEPENDENCY
+                            && visited_mods.insert(nested.mod_id)
+                        {
+                            next_level.push(nested.mod_id);
+                        }
+                    }
+                }
+            }
+
+            current_level = next_level;
         }
     }
 

@@ -75,7 +75,18 @@ pub async fn themes_get_dir() -> Result<PathBuf> {
 }
 
 #[tauri::command]
-pub async fn themes_list() -> Result<Vec<ThemeFile>> {
+pub async fn themes_list(only_files: Option<Vec<String>>) -> Result<Vec<ThemeFile>> {
+    let filter_set = only_files.map(|list| {
+        list.into_iter()
+            .collect::<std::collections::HashSet<String>>()
+    });
+    if filter_set
+        .as_ref()
+        .is_some_and(std::collections::HashSet::is_empty)
+    {
+        return Ok(Vec::new());
+    }
+
     let dir = ensure_themes_dir().await?;
     let mut entries = tokio::fs::read_dir(&dir).await?;
     let mut themes = Vec::new();
@@ -86,6 +97,11 @@ pub async fn themes_list() -> Result<Vec<ThemeFile>> {
             continue;
         };
         if !file_name.to_ascii_lowercase().ends_with(".css") {
+            continue;
+        }
+        if let Some(ref allowed) = filter_set
+            && !allowed.contains(file_name)
+        {
             continue;
         }
         let metadata = entry.metadata().await?;

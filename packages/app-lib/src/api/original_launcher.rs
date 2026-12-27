@@ -567,20 +567,80 @@ impl InstanceRowMeta {
     }
 }
 
+struct DiffSchemaCache {
+    has_main_instances: bool,
+    has_main_content_sets: bool,
+    has_ext_content_sets: bool,
+    main_table_cols: HashMap<&'static str, HashSet<String>>,
+    common_cols_sql: HashMap<&'static str, (HashSet<String>, String)>,
+}
+
+impl DiffSchemaCache {
+    async fn load(conn: &mut SqliteConnection) -> crate::Result<Self> {
+        let has_main_instances = table_exists(conn, "main", "instances").await?;
+        let has_main_content_sets =
+            table_exists(conn, "main", "instance_content_sets").await?;
+        let has_ext_content_sets =
+            table_exists(conn, "ext_src", "instance_content_sets").await?;
+
+        let mut main_table_cols = HashMap::new();
+        let mut common_cols_sql = HashMap::new();
+
+        let format_cols = |cols: &[String]| {
+            cols.iter()
+                .map(|c| format!("\"{c}\""))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+
+        let instances_common = common_table_columns(conn, "instances").await?;
+        if !instances_common.is_empty() {
+            let cols_sql = format_cols(&instances_common);
+            let col_set = instances_common.into_iter().collect();
+            common_cols_sql.insert("instances", (col_set, cols_sql));
+        }
+
+        for &table in PER_INSTANCE_TABLES
+            .iter()
+            .chain(CONTENT_SET_CHILD_TABLES.iter())
+        {
+            if table_exists(conn, "main", table).await? {
+                let cols: HashSet<String> = table_columns(conn, "main", table)
+                    .await?
+                    .into_iter()
+                    .collect();
+                main_table_cols.insert(table, cols);
+            }
+            let common = common_table_columns(conn, table).await?;
+            if !common.is_empty() {
+                let cols_sql = format_cols(&common);
+                let col_set = common.into_iter().collect();
+                common_cols_sql.insert(table, (col_set, cols_sql));
+            }
+        }
+
+        Ok(Self {
+            has_main_instances,
+            has_main_content_sets,
+            has_ext_content_sets,
+            main_table_cols,
+            common_cols_sql,
+        })
+    }
+}
+
 async fn delete_instance_children_rows(
     conn: &mut SqliteConnection,
+    schema: &DiffSchemaCache,
     instance_id: &str,
 ) -> crate::Result<()> {
-    if table_exists(conn, "main", "instance_content_sets").await? {
+    if schema.has_main_content_sets {
         for table in CONTENT_SET_CHILD_TABLES {
-            if !table_exists(conn, "main", table).await? {
-                continue;
-            }
-            let cols: HashSet<String> = table_columns(conn, "main", table)
-                .await?
-                .into_iter()
-                .collect();
-            if cols.contains("content_set_id") {
+            if schema
+                .main_table_cols
+                .get(table)
+                .is_some_and(|cols| cols.contains("content_set_id"))
+            {
                 let sql = format!(
                     "DELETE FROM main.\"{table}\" WHERE content_set_id IN (SELECT id FROM main.instance_content_sets WHERE instance_id = ?1)"
                 );
@@ -593,14 +653,11 @@ async fn delete_instance_children_rows(
     }
 
     for table in PER_INSTANCE_TABLES {
-        if !table_exists(conn, "main", table).await? {
-            continue;
-        }
-        let cols: HashSet<String> = table_columns(conn, "main", table)
-            .await?
-            .into_iter()
-            .collect();
-        if cols.contains("instance_id") {
+        if schema
+            .main_table_cols
+            .get(table)
+            .is_some_and(|cols| cols.contains("instance_id"))
+        {
             let sql = format!("DELETE FROM main.\"{table}\" WHERE instance_id = ?1");
             sqlx::query(sqlx::AssertSqlSafe(sql))
                 .bind(instance_id)
@@ -614,10 +671,11 @@ async fn delete_instance_children_rows(
 
 async fn delete_instance_cascade(
     conn: &mut SqliteConnection,
+    schema: &DiffSchemaCache,
     instance_id: &str,
 ) -> crate::Result<()> {
-    delete_instance_children_rows(conn, instance_id).await?;
-    if table_exists(conn, "main", "instances").await? {
+    delete_instance_children_rows(conn, schema, instance_id).await?;
+    if schema.has_main_instances {
         sqlx::query("DELETE FROM main.instances WHERE id = ?1")
             .bind(instance_id)
             .execute(conn)
@@ -626,51 +684,65 @@ async fn delete_instance_cascade(
     Ok(())
 }
 
+async fn copy_table_with_cached_cols(
+    conn: &mut SqliteConnection,
+    table: &str,
+    cols_sql: &str,
+    where_sql: &str,
+    bind_val: &str,
+) -> crate::Result<u64> {
+    let insert_sql = format!(
+        "INSERT OR REPLACE INTO main.\"{table}\" ({cols_sql}) SELECT {cols_sql} FROM ext_src.\"{table}\" WHERE {where_sql}"
+    );
+    let done = sqlx::query(sqlx::AssertSqlSafe(insert_sql))
+        .bind(bind_val)
+        .execute(conn)
+        .await?;
+    Ok(done.rows_affected())
+}
+
 async fn copy_instance_row_and_children(
     conn: &mut SqliteConnection,
+    schema: &DiffSchemaCache,
     instance_id: &str,
 ) -> crate::Result<()> {
-    let _ = copy_table_common_columns_query(
-        conn,
-        "instances",
-        false,
-        Some(("id = ?1", instance_id)),
-    )
-    .await?;
+    if let Some((_, cols_sql)) = schema.common_cols_sql.get("instances") {
+        let _ = copy_table_with_cached_cols(
+            conn,
+            "instances",
+            cols_sql,
+            "id = ?1",
+            instance_id,
+        )
+        .await?;
+    }
 
     for table in PER_INSTANCE_TABLES {
-        let cols: HashSet<String> = common_table_columns(conn, table)
-            .await?
-            .into_iter()
-            .collect();
-        if cols.contains("instance_id") {
-            let _ = copy_table_common_columns_query(
+        if let Some((cols, cols_sql)) = schema.common_cols_sql.get(table)
+            && cols.contains("instance_id")
+        {
+            let _ = copy_table_with_cached_cols(
                 conn,
                 table,
-                false,
-                Some(("instance_id = ?1", instance_id)),
+                cols_sql,
+                "instance_id = ?1",
+                instance_id,
             )
             .await?;
         }
     }
 
-    if table_exists(conn, "main", "instance_content_sets").await?
-        && table_exists(conn, "ext_src", "instance_content_sets").await?
-    {
+    if schema.has_main_content_sets && schema.has_ext_content_sets {
         for table in CONTENT_SET_CHILD_TABLES {
-            let cols: HashSet<String> = common_table_columns(conn, table)
-                .await?
-                .into_iter()
-                .collect();
-            if cols.contains("content_set_id") {
-                let _ = copy_table_common_columns_query(
+            if let Some((cols, cols_sql)) = schema.common_cols_sql.get(table)
+                && cols.contains("content_set_id")
+            {
+                let _ = copy_table_with_cached_cols(
                     conn,
                     table,
-                    false,
-                    Some((
-                        "content_set_id IN (SELECT id FROM ext_src.instance_content_sets WHERE instance_id = ?1)",
-                        instance_id,
-                    )),
+                    cols_sql,
+                    "content_set_id IN (SELECT id FROM ext_src.instance_content_sets WHERE instance_id = ?1)",
+                    instance_id,
                 )
                 .await?;
             }
@@ -1012,6 +1084,8 @@ async fn apply_differential_instances_in_tx(
     let mut removed_instances: Vec<(String, String)> = Vec::new();
     let mut skipped: i64 = 0;
 
+    let schema = DiffSchemaCache::load(conn).await?;
+
     let mut src_ids: Vec<String> = src_map.keys().cloned().collect();
     src_ids.sort();
 
@@ -1043,7 +1117,7 @@ async fn apply_differential_instances_in_tx(
                     continue;
                 }
 
-                copy_instance_row_and_children(conn, &src.id).await?;
+                copy_instance_row_and_children(conn, &schema, &src.id).await?;
                 main_by_path.insert(src.path.clone(), src.id.clone());
                 config.tracked_instances.insert(src.id.clone(), snapshot);
                 added_instances.push((src.id.clone(), src.path.clone()));
@@ -1087,8 +1161,8 @@ async fn apply_differential_instances_in_tx(
                     continue;
                 }
 
-                delete_instance_children_rows(conn, &src.id).await?;
-                copy_instance_row_and_children(conn, &src.id).await?;
+                delete_instance_children_rows(conn, &schema, &src.id).await?;
+                copy_instance_row_and_children(conn, &schema, &src.id).await?;
 
                 let merged_last_played =
                     opt_i64_max(main_row.last_played, src.last_played);
@@ -1136,7 +1210,7 @@ async fn apply_differential_instances_in_tx(
                 continue;
             }
             if let Some(main_row) = main_by_id.get(&stale_id) {
-                delete_instance_cascade(conn, &stale_id).await?;
+                delete_instance_cascade(conn, &schema, &stale_id).await?;
                 removed_instances.push((stale_id.clone(), main_row.path.clone()));
             }
         }
