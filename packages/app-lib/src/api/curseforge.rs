@@ -3,9 +3,9 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{Cursor, Read};
 use std::path::{Component, Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::Context;
 use bytes::Bytes;
@@ -38,7 +38,23 @@ const MAX_DOWNLOAD_CLAIM_BYTES: u64 = 250 * 1024 * 1024;
 const MAX_SEARCH_OFFSET_PLUS_LIMIT: u32 = 10_000;
 
 const CONFIG_FILE_NAME: &str = "mylaris_config.json";
+const CF_LINK_FILE_NAME: &str = "mylaris_cf_link.json";
 const MAX_MODPACK_FILE_CONCURRENCY: usize = 4;
+const CATEGORIES_CACHE_TTL: Duration = Duration::from_secs(30 * 60);
+
+static CONFIG_CACHE: OnceLock<tokio::sync::RwLock<Option<MylarisConfig>>> = OnceLock::new();
+static CATEGORIES_CACHE: OnceLock<
+    tokio::sync::RwLock<HashMap<u32, (Instant, Vec<CfCategory>)>>,
+> = OnceLock::new();
+
+fn config_cache() -> &'static tokio::sync::RwLock<Option<MylarisConfig>> {
+    CONFIG_CACHE.get_or_init(|| tokio::sync::RwLock::new(None))
+}
+
+fn categories_cache()
+-> &'static tokio::sync::RwLock<HashMap<u32, (Instant, Vec<CfCategory>)>> {
+    CATEGORIES_CACHE.get_or_init(|| tokio::sync::RwLock::new(HashMap::new()))
+}
 
 #[derive(Serialize, Deserialize, Default, Clone, Debug)]
 struct MylarisConfig {
@@ -255,6 +271,54 @@ pub struct CfClaimDownloadsResult {
     pub remaining_count: usize,
 }
 
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct CfInstanceLink {
+    pub mod_id: u64,
+    pub file_id: u64,
+    pub mod_name: String,
+    pub mod_slug: String,
+    pub website_url: Option<String>,
+    pub logo_url: Option<String>,
+    pub file_display_name: String,
+    pub file_name: String,
+    pub file_date: Option<String>,
+    pub linked_at: String,
+    #[serde(default)]
+    pub managed_files: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct CfResolvedModpackRef {
+    pub mod_info: CfMod,
+    pub suggested_file_id: Option<u64>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct CfModpackUpdateInfo {
+    pub link: CfInstanceLink,
+    pub update_available: bool,
+    pub latest_file: Option<CfFile>,
+    pub available_files: Vec<CfFile>,
+    pub newer_count: usize,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct CfUpdateModpackResult {
+    pub instance_id: String,
+    pub instance_name: String,
+    pub installed_files: usize,
+    pub skipped_files: usize,
+    pub removed_files: usize,
+    pub blocked_files: Vec<CfBlockedFile>,
+    #[serde(default)]
+    pub mirrored_from_modrinth: usize,
+    pub link: CfInstanceLink,
+}
+
 #[derive(Deserialize)]
 struct CfSingleModWrapper {
     data: CfMod,
@@ -331,12 +395,20 @@ async fn config_file_path() -> crate::Result<PathBuf> {
 }
 
 async fn load_config() -> crate::Result<MylarisConfig> {
-    let path = config_file_path().await?;
-    if !tokio::fs::try_exists(&path).await? {
-        return Ok(MylarisConfig::default());
+    if let Some(cached) = config_cache().read().await.as_ref() {
+        return Ok(cached.clone());
     }
-    let bytes = tokio::fs::read(&path).await?;
-    Ok(serde_json::from_slice(&bytes).unwrap_or_default())
+
+    let path = config_file_path().await?;
+    let loaded = if !tokio::fs::try_exists(&path).await? {
+        MylarisConfig::default()
+    } else {
+        let bytes = tokio::fs::read(&path).await?;
+        serde_json::from_slice(&bytes).unwrap_or_default()
+    };
+
+    *config_cache().write().await = Some(loaded.clone());
+    Ok(loaded)
 }
 
 async fn save_config(config: &MylarisConfig) -> crate::Result<()> {
@@ -346,6 +418,7 @@ async fn save_config(config: &MylarisConfig) -> crate::Result<()> {
     }
     let json = serde_json::to_vec_pretty(config)?;
     tokio::fs::write(&path, json).await?;
+    *config_cache().write().await = Some(config.clone());
     Ok(())
 }
 
@@ -703,6 +776,12 @@ pub async fn search(params: CfSearchParams) -> crate::Result<CfSearchResponse> {
 }
 
 pub async fn get_categories(class_id: u32) -> crate::Result<Vec<CfCategory>> {
+    if let Some((fetched_at, cached)) = categories_cache().read().await.get(&class_id)
+        && fetched_at.elapsed() < CATEGORIES_CACHE_TTL
+    {
+        return Ok(cached.clone());
+    }
+
     let api_key = require_api_key().await?;
     let query = [
         ("gameId", MINECRAFT_GAME_ID.to_string()),
@@ -725,6 +804,11 @@ pub async fn get_categories(class_id: u32) -> crate::Result<Vec<CfCategory>> {
             .cmp(&b.display_index.unwrap_or(i64::MAX))
             .then_with(|| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()))
     });
+
+    categories_cache()
+        .write()
+        .await
+        .insert(class_id, (Instant::now(), categories.clone()));
 
     Ok(categories)
 }
@@ -1328,10 +1412,26 @@ fn sanitize_zip_relative_path(raw: &str) -> Option<PathBuf> {
     }
 }
 
+fn should_preserve_user_override_file(relative_path: &Path) -> bool {
+    let normalized = relative_path
+        .to_string_lossy()
+        .replace('\\', "/")
+        .to_ascii_lowercase();
+    matches!(
+        normalized.as_str(),
+        "options.txt"
+            | "optionsof.txt"
+            | "optionsshaders.txt"
+            | "servers.dat"
+            | "servers.dat_old"
+    )
+}
+
 fn extract_pack_overrides_sync(
     zip_bytes: &[u8],
     overrides_dir_name: &str,
     instance_dir: &Path,
+    preserve_user_files: bool,
 ) -> crate::Result<usize> {
     let mut archive = zip::ZipArchive::new(Cursor::new(zip_bytes))
         .context("Failed to open CurseForge modpack zip archive")?;
@@ -1360,7 +1460,13 @@ fn extract_pack_overrides_sync(
         let Some(relative_path) = sanitize_zip_relative_path(relative_str) else {
             continue;
         };
-        let target = instance_dir.join(relative_path);
+        let target = instance_dir.join(&relative_path);
+        if preserve_user_files
+            && should_preserve_user_override_file(&relative_path)
+            && target.exists()
+        {
+            continue;
+        }
         if let Some(parent) = target.parent() {
             std::fs::create_dir_all(parent)?;
         }
@@ -1443,6 +1549,611 @@ fn mod_download_progress(done: usize, total: usize) -> f64 {
     0.22 + 0.63 * (done.min(total) as f64 / total as f64)
 }
 
+fn cf_link_path(instance_dir: &Path) -> PathBuf {
+    instance_dir.join(CF_LINK_FILE_NAME)
+}
+
+async fn instance_dir_for_id(
+    instance_id: &str,
+    state: &State,
+) -> crate::Result<(crate::state::InstanceMetadata, PathBuf)> {
+    let metadata = crate::api::instance::get(instance_id)
+        .await?
+        .ok_or_else(|| {
+            ErrorKind::InputError(format!("Инстанс {instance_id} не найден."))
+        })?;
+    let dir = state.directories.instances_dir().join(&metadata.instance.path);
+    Ok((metadata, dir))
+}
+
+async fn read_instance_link(
+    instance_dir: &Path,
+) -> crate::Result<Option<CfInstanceLink>> {
+    let path = cf_link_path(instance_dir);
+    if !tokio::fs::try_exists(&path).await? {
+        return Ok(None);
+    }
+    let bytes = tokio::fs::read(&path).await?;
+    let parsed: CfInstanceLink = serde_json::from_slice(&bytes)
+        .context("Failed to parse CurseForge link metadata")?;
+    Ok(Some(parsed))
+}
+
+async fn write_instance_link(
+    instance_dir: &Path,
+    link: &CfInstanceLink,
+) -> crate::Result<()> {
+    let path = cf_link_path(instance_dir);
+    io::create_dir_all(instance_dir).await?;
+    let json = serde_json::to_vec_pretty(link)?;
+    tokio::fs::write(&path, json).await?;
+    Ok(())
+}
+
+async fn delete_instance_link(instance_dir: &Path) -> crate::Result<()> {
+    let path = cf_link_path(instance_dir);
+    if tokio::fs::try_exists(&path).await? {
+        tokio::fs::remove_file(&path).await?;
+    }
+    Ok(())
+}
+
+fn mod_website_url(mod_info: &CfMod) -> Option<String> {
+    mod_info
+        .links
+        .as_ref()
+        .and_then(|l| l.website_url.clone())
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| {
+            if mod_info.slug.trim().is_empty() {
+                None
+            } else {
+                let section = match mod_info.class_id {
+                    Some(CLASS_MODPACKS) => "modpacks",
+                    Some(CLASS_RESOURCEPACKS) => "texture-packs",
+                    Some(CLASS_SHADERS) => "shaders",
+                    _ => "mc-mods",
+                };
+                Some(format!(
+                    "https://www.curseforge.com/minecraft/{section}/{}",
+                    mod_info.slug
+                ))
+            }
+        })
+}
+
+fn normalize_managed_path(raw: &str) -> Option<String> {
+    let clean = sanitize_zip_relative_path(&raw.replace('\\', "/"))?;
+    let normalized = clean.to_string_lossy().replace('\\', "/");
+    if normalized.is_empty() {
+        None
+    } else {
+        Some(normalized)
+    }
+}
+
+fn build_instance_link(
+    mod_info: &CfMod,
+    file: &CfFile,
+    managed_files: Vec<String>,
+) -> CfInstanceLink {
+    let mut deduped = Vec::new();
+    let mut seen = HashSet::new();
+    for raw in managed_files {
+        if let Some(norm) = normalize_managed_path(&raw) {
+            let key = norm.to_ascii_lowercase();
+            if seen.insert(key) {
+                deduped.push(norm);
+            }
+        }
+    }
+
+    CfInstanceLink {
+        mod_id: mod_info.id,
+        file_id: file.id,
+        mod_name: mod_info.name.clone(),
+        mod_slug: mod_info.slug.clone(),
+        website_url: mod_website_url(mod_info),
+        logo_url: mod_icon_url(mod_info),
+        file_display_name: file.display_name.clone(),
+        file_name: file.file_name.clone(),
+        file_date: Some(file.file_date.clone()),
+        linked_at: chrono::Utc::now().to_rfc3339(),
+        managed_files: deduped,
+    }
+}
+
+fn compute_stale_managed_files(
+    old_managed: &[String],
+    new_managed: &HashSet<String>,
+) -> Vec<String> {
+    let new_normalized: HashSet<String> = new_managed
+        .iter()
+        .filter_map(|p| normalize_managed_path(p))
+        .map(|p| p.to_ascii_lowercase())
+        .collect();
+    let new_stems: HashSet<String> = new_normalized
+        .iter()
+        .map(|p| p.trim_end_matches(".disabled").to_string())
+        .collect();
+
+    let mut stale = Vec::new();
+    let mut seen = HashSet::new();
+    for old in old_managed {
+        let Some(norm) = normalize_managed_path(old) else {
+            continue;
+        };
+        let lower = norm.to_ascii_lowercase();
+        let stem = lower.trim_end_matches(".disabled");
+        if !new_normalized.contains(&lower)
+            && !new_stems.contains(stem)
+            && seen.insert(lower)
+        {
+            stale.push(norm);
+        }
+    }
+    stale
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ParsedCfRef {
+    ModId {
+        mod_id: u64,
+        file_id: Option<u64>,
+    },
+    Slug {
+        slug: String,
+        file_id: Option<u64>,
+    },
+}
+
+fn parse_trailing_file_id(segments: &[&str]) -> Option<u64> {
+    for pair in segments.windows(2) {
+        if (pair[0].eq_ignore_ascii_case("files")
+            || pair[0].eq_ignore_ascii_case("download"))
+            && let Ok(fid) = pair[1].parse::<u64>()
+        {
+            return Some(fid);
+        }
+    }
+    None
+}
+
+fn parse_cf_modpack_reference(raw: &str) -> Option<ParsedCfRef> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+
+    if let Ok(mod_id) = trimmed.parse::<u64>() {
+        return Some(ParsedCfRef::ModId {
+            mod_id,
+            file_id: None,
+        });
+    }
+
+    let without_query = trimmed
+        .split(['?', '#'])
+        .next()
+        .unwrap_or(trimmed)
+        .trim_end_matches('/');
+
+    if without_query.contains("://")
+        || without_query.to_ascii_lowercase().contains("curseforge.com")
+    {
+        let path_part = if let Some(idx) = without_query.find("://") {
+            let after_scheme = &without_query[idx + 3..];
+            after_scheme.split_once('/').map(|(_, p)| p).unwrap_or("")
+        } else if let Some(idx) =
+            without_query.to_ascii_lowercase().find("curseforge.com")
+        {
+            let after_host = &without_query[idx + "curseforge.com".len()..];
+            after_host.trim_start_matches('/')
+        } else {
+            without_query
+        };
+
+        let segments: Vec<&str> = path_part
+            .split('/')
+            .filter(|s| !s.is_empty())
+            .collect();
+
+        for (i, seg) in segments.iter().enumerate() {
+            if seg.eq_ignore_ascii_case("projects")
+                && let Some(id_seg) = segments.get(i + 1)
+                && let Ok(mod_id) = id_seg.parse::<u64>()
+            {
+                let file_id = parse_trailing_file_id(&segments[i + 2..]);
+                return Some(ParsedCfRef::ModId { mod_id, file_id });
+            }
+            if seg.eq_ignore_ascii_case("modpacks")
+                && let Some(slug_seg) = segments.get(i + 1)
+            {
+                let slug = slug_seg.trim().to_ascii_lowercase();
+                if !slug.is_empty() {
+                    let file_id = parse_trailing_file_id(&segments[i + 2..]);
+                    return Some(ParsedCfRef::Slug { slug, file_id });
+                }
+            }
+        }
+        return None;
+    }
+
+    if trimmed
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
+        return Some(ParsedCfRef::Slug {
+            slug: trimmed.to_ascii_lowercase(),
+            file_id: None,
+        });
+    }
+
+    None
+}
+
+fn parse_cf_file_timestamp(raw: &str) -> Option<i64> {
+    chrono::DateTime::parse_from_rfc3339(raw.trim())
+        .ok()
+        .map(|dt| dt.timestamp_millis())
+}
+
+fn compare_cf_files_desc(a: &CfFile, b: &CfFile) -> std::cmp::Ordering {
+    match (
+        parse_cf_file_timestamp(&a.file_date),
+        parse_cf_file_timestamp(&b.file_date),
+    ) {
+        (Some(ta), Some(tb)) => tb.cmp(&ta).then_with(|| b.id.cmp(&a.id)),
+        _ => b
+            .file_date
+            .cmp(&a.file_date)
+            .then_with(|| b.id.cmp(&a.id)),
+    }
+}
+
+fn is_newer_cf_file(
+    candidate: &CfFile,
+    current_date: Option<&str>,
+    current_file_id: u64,
+) -> bool {
+    if candidate.id == current_file_id {
+        return false;
+    }
+    match (
+        parse_cf_file_timestamp(&candidate.file_date),
+        current_date.and_then(parse_cf_file_timestamp),
+    ) {
+        (Some(tc), Some(tcur)) => {
+            tc > tcur || (tc == tcur && candidate.id > current_file_id)
+        }
+        _ => candidate.id > current_file_id,
+    }
+}
+
+async fn download_and_parse_modpack_zip(
+    mod_info: &CfMod,
+    file_id: u64,
+    api_key: &str,
+) -> crate::Result<(CfFile, Bytes, CfPackManifest)> {
+    let pack_file = get_mod_file(mod_info.id, file_id, api_key).await?;
+    let pack_download_url = if let Some(url) = pack_file.download_url.clone() {
+        url
+    } else if let Some(sha1) = cf_file_sha1(&pack_file) {
+        let mirror_map = lookup_modrinth_urls_by_sha1(&[sha1.clone()]).await;
+        mirror_map.get(&sha1).cloned().ok_or_else(|| {
+            ErrorKind::InputError(format!(
+                "This CurseForge modpack has disabled third-party downloads. Download it manually at {}",
+                manual_download_url(Some(mod_info), mod_info.id, file_id)
+            ))
+        })?
+    } else {
+        return Err(ErrorKind::InputError(format!(
+            "This CurseForge modpack has disabled third-party downloads. Download it manually at {}",
+            manual_download_url(Some(mod_info), mod_info.id, file_id)
+        ))
+        .into());
+    };
+
+    let zip_bytes = download_bytes(&pack_download_url).await?;
+    verify_sha1_if_present(&pack_file, &zip_bytes)?;
+    let zip_bytes_clone = zip_bytes.clone();
+    let manifest = tokio::task::spawn_blocking(move || {
+        read_manifest_from_zip_sync(&zip_bytes_clone)
+    })
+    .await??;
+    Ok((pack_file, zip_bytes, manifest))
+}
+
+async fn find_matching_existing_file(
+    instance_dir: &Path,
+    cf_file: &CfFile,
+) -> Option<String> {
+    if !path_util::is_safe_file_name(&cf_file.file_name) {
+        return None;
+    }
+    let expected_sha1 = cf_file_sha1(cf_file);
+    let candidates = [
+        ("mods", cf_file.file_name.clone()),
+        ("mods", format!("{}.disabled", cf_file.file_name)),
+        ("resourcepacks", cf_file.file_name.clone()),
+        ("resourcepacks", format!("{}.disabled", cf_file.file_name)),
+        ("shaderpacks", cf_file.file_name.clone()),
+        ("shaderpacks", format!("{}.disabled", cf_file.file_name)),
+    ];
+
+    for (folder, name) in candidates {
+        let full = instance_dir.join(folder).join(&name);
+        let Ok(meta) = tokio::fs::metadata(&full).await else {
+            continue;
+        };
+        if !meta.is_file() {
+            continue;
+        }
+        if cf_file.file_length > 0 && meta.len() != cf_file.file_length {
+            continue;
+        }
+        if let Some(ref sha1) = expected_sha1 {
+            let Ok(bytes) = tokio::fs::read(&full).await else {
+                continue;
+            };
+            let actual = sha1_smol::Sha1::from(&bytes).hexdigest();
+            if actual.eq_ignore_ascii_case(sha1) {
+                return Some(format!("{folder}/{name}"));
+            }
+        } else if cf_file.file_length > 0 {
+            return Some(format!("{folder}/{name}"));
+        }
+    }
+    None
+}
+
+struct ManifestInstallOutcome {
+    installed_files: usize,
+    skipped_files: usize,
+    total_download_candidates: usize,
+    blocked_files: Vec<CfBlockedFile>,
+    mirrored_from_modrinth: usize,
+    managed_files: Vec<String>,
+}
+
+struct CfProgressCtx<'a> {
+    on_progress: &'a Option<CfProgressCallback>,
+    job_id: &'a str,
+    title: &'a str,
+    icon_url: Option<&'a str>,
+    instance_id: &'a str,
+}
+
+async fn install_manifest_files_to_instance(
+    required_files: Vec<CfPackManifestFile>,
+    api_key: &str,
+    state: &State,
+    existing_instance_dir: Option<&Path>,
+    progress: &CfProgressCtx<'_>,
+) -> crate::Result<ManifestInstallOutcome> {
+    emit_cf_progress(
+        progress.on_progress,
+        progress.job_id,
+        progress.title,
+        progress.icon_url,
+        Some(progress.instance_id),
+        "resolving_files",
+        0,
+        required_files.len(),
+        0.16,
+        None,
+    );
+
+    let file_ids: Vec<u64> =
+        required_files.iter().map(|f| f.file_id).collect();
+    let resolved_files = get_files_batch(&file_ids, api_key).await?;
+
+    let files_by_id: HashMap<u64, CfFile> =
+        resolved_files.into_iter().map(|f| (f.id, f)).collect();
+
+    let mut skipped_files: usize = 0;
+    let mut managed_files: Vec<String> = Vec::new();
+    let mut pending_entries: Vec<CfPackManifestFile> =
+        Vec::with_capacity(required_files.len());
+
+    for entry in required_files {
+        if let Some(existing_dir) = existing_instance_dir
+            && let Some(cf_file) = files_by_id.get(&entry.file_id)
+            && let Some(rel_path) =
+                find_matching_existing_file(existing_dir, cf_file).await
+        {
+            managed_files.push(rel_path);
+            skipped_files += 1;
+            continue;
+        }
+        pending_entries.push(entry);
+    }
+
+    let mut project_ids_to_lookup: Vec<u64> = Vec::new();
+    let mut seen_projects = HashSet::new();
+    for entry in &pending_entries {
+        if let Some(f) = files_by_id.get(&entry.file_id)
+            && f.download_url.is_none()
+            && seen_projects.insert(entry.project_id)
+        {
+            project_ids_to_lookup.push(entry.project_id);
+        }
+    }
+
+    let mut mods_by_id: HashMap<u64, CfMod> = HashMap::new();
+    if !project_ids_to_lookup.is_empty() {
+        let url = format!("{CURSEFORGE_API_BASE}/v1/mods");
+        for chunk in project_ids_to_lookup.chunks(200) {
+            let body = serde_json::json!({ "modIds": chunk });
+            if let Ok(resp) = REQWEST_CLIENT
+                .post(&url)
+                .header("x-api-key", api_key)
+                .header("Accept", "application/json")
+                .json(&body)
+                .send()
+                .await
+                && resp.status().is_success()
+                && let Ok(wrapper) = resp.json::<serde_json::Value>().await
+                && let Some(arr) =
+                    wrapper.get("data").and_then(|d| d.as_array())
+            {
+                for item in arr {
+                    if let Ok(m) =
+                        serde_json::from_value::<CfMod>(item.clone())
+                    {
+                        mods_by_id.insert(m.id, m);
+                    }
+                }
+            }
+        }
+    }
+
+    let mut missing_hashes: Vec<String> = Vec::new();
+    for entry in &pending_entries {
+        if let Some(f) = files_by_id.get(&entry.file_id)
+            && f.download_url.is_none()
+            && let Some(sha1) = cf_file_sha1(f)
+        {
+            missing_hashes.push(sha1);
+        }
+    }
+    let modrinth_mirror_urls =
+        lookup_modrinth_urls_by_sha1(&missing_hashes).await;
+
+    let mut blocked_files = Vec::new();
+    let mut downloadable: Vec<(CfFile, CfBlockedFile)> = Vec::new();
+    let mut mirrored_from_modrinth: usize = 0;
+
+    for entry in pending_entries {
+        if let Some(cf_file) = files_by_id.get(&entry.file_id) {
+            let blocked_fallback = build_blocked_file(
+                cf_file,
+                mods_by_id.get(&entry.project_id),
+                entry.project_id,
+            );
+            if cf_file.download_url.is_some() {
+                downloadable.push((cf_file.clone(), blocked_fallback));
+            } else if let Some(sha1) = cf_file_sha1(cf_file)
+                && let Some(modrinth_url) = modrinth_mirror_urls.get(&sha1)
+            {
+                let mut cloned = cf_file.clone();
+                cloned.download_url = Some(modrinth_url.clone());
+                mirrored_from_modrinth += 1;
+                downloadable.push((cloned, blocked_fallback));
+            } else {
+                blocked_files.push(blocked_fallback);
+            }
+        } else {
+            blocked_files.push(CfBlockedFile {
+                project_id: entry.project_id,
+                file_id: entry.file_id,
+                file_name: format!("file-{}.jar", entry.file_id),
+                download_page_url: manual_download_url(
+                    mods_by_id.get(&entry.project_id),
+                    entry.project_id,
+                    entry.file_id,
+                ),
+                sha1: None,
+                class_id: mods_by_id
+                    .get(&entry.project_id)
+                    .and_then(|m| m.class_id),
+            });
+        }
+    }
+
+    let total_mods = downloadable.len();
+    emit_cf_progress(
+        progress.on_progress,
+        progress.job_id,
+        progress.title,
+        progress.icon_url,
+        Some(progress.instance_id),
+        "downloading_mods",
+        0,
+        total_mods,
+        0.22,
+        None,
+    );
+
+    let completed = Arc::new(AtomicUsize::new(0));
+    let instance_id_ref = progress.instance_id;
+    let on_progress_ref = progress.on_progress;
+    let job_id_ref = progress.job_id;
+    let title_ref = progress.title;
+    let icon_ref = progress.icon_url;
+
+    let download_results = futures::stream::iter(
+        downloadable.into_iter().map(|(cf_file, blocked_fallback)| {
+            let completed = Arc::clone(&completed);
+            async move {
+                let item_res = async {
+                    let Some(url) = cf_file.download_url.as_deref() else {
+                        return Err(blocked_fallback);
+                    };
+                    let bytes = match download_bytes(url).await {
+                        Ok(b) => b,
+                        Err(_) => return Err(blocked_fallback),
+                    };
+                    if verify_sha1_if_present(&cf_file, &bytes).is_err() {
+                        return Err(blocked_fallback);
+                    }
+                    match add_bytes_to_instance(
+                        instance_id_ref,
+                        &cf_file.file_name,
+                        bytes,
+                        blocked_fallback.class_id,
+                        state,
+                    )
+                    .await
+                    {
+                        Ok(rel_path) => Ok(rel_path),
+                        Err(_) => Err(blocked_fallback),
+                    }
+                }
+                .await;
+
+                let done = completed.fetch_add(1, Ordering::Relaxed) + 1;
+                emit_cf_progress(
+                    on_progress_ref,
+                    job_id_ref,
+                    title_ref,
+                    icon_ref,
+                    Some(instance_id_ref),
+                    "downloading_mods",
+                    done,
+                    total_mods,
+                    mod_download_progress(done, total_mods),
+                    None,
+                );
+                item_res
+            }
+        }),
+    )
+    .buffer_unordered(MAX_MODPACK_FILE_CONCURRENCY)
+    .collect::<Vec<_>>()
+    .await;
+
+    let mut installed_files = 0usize;
+    for res in download_results {
+        match res {
+            Ok(rel_path) => {
+                installed_files += 1;
+                managed_files.push(rel_path);
+            }
+            Err(failed_blocked) => blocked_files.push(failed_blocked),
+        }
+    }
+
+    Ok(ManifestInstallOutcome {
+        installed_files,
+        skipped_files,
+        total_download_candidates: total_mods,
+        blocked_files,
+        mirrored_from_modrinth,
+        managed_files,
+    })
+}
+
 pub async fn install_modpack(
     mod_id: u64,
     file_id: u64,
@@ -1483,54 +2194,26 @@ pub async fn install_modpack_with_progress(
         None,
     );
 
-    let pre_instance_res: crate::Result<(bytes::Bytes, CfPackManifest)> = async {
-        let pack_file = get_mod_file(mod_id, file_id, &api_key).await?;
-        let pack_download_url = if let Some(url) = pack_file.download_url.clone() {
-            url
-        } else if let Some(sha1) = cf_file_sha1(&pack_file) {
-            let mirror_map = lookup_modrinth_urls_by_sha1(&[sha1.clone()]).await;
-            mirror_map.get(&sha1).cloned().ok_or_else(|| {
-                ErrorKind::InputError(format!(
-                    "This CurseForge modpack has disabled third-party downloads. Download it manually at {}",
-                    manual_download_url(Some(&mod_info), mod_id, file_id)
-                ))
-            })?
-        } else {
-            return Err(ErrorKind::InputError(format!(
-                "This CurseForge modpack has disabled third-party downloads. Download it manually at {}",
-                manual_download_url(Some(&mod_info), mod_id, file_id)
-            ))
-            .into());
+    let (pack_file, zip_bytes, manifest) =
+        match download_and_parse_modpack_zip(&mod_info, file_id, &api_key).await
+        {
+            Ok(res) => res,
+            Err(err) => {
+                emit_cf_progress(
+                    &on_progress,
+                    &job_id,
+                    &title,
+                    icon_url.as_deref(),
+                    None,
+                    "failed",
+                    0,
+                    0,
+                    0.0,
+                    Some(err.to_string()),
+                );
+                return Err(err);
+            }
         };
-
-        let zip_bytes = download_bytes(&pack_download_url).await?;
-        let zip_bytes_clone = zip_bytes.clone();
-        let manifest = tokio::task::spawn_blocking(move || {
-            read_manifest_from_zip_sync(&zip_bytes_clone)
-        })
-        .await??;
-        Ok((zip_bytes, manifest))
-    }
-    .await;
-
-    let (zip_bytes, manifest) = match pre_instance_res {
-        Ok(res) => res,
-        Err(err) => {
-            emit_cf_progress(
-                &on_progress,
-                &job_id,
-                &title,
-                icon_url.as_deref(),
-                None,
-                "failed",
-                0,
-                0,
-                0.0,
-                Some(err.to_string()),
-            );
-            return Err(err);
-        }
-    };
 
     let instance_name = custom_trimmed
         .or_else(|| manifest.name.clone().filter(|s| !s.trim().is_empty()))
@@ -1599,201 +2282,22 @@ pub async fn install_modpack_with_progress(
     let mut final_total_mods = required_files.len();
 
     let install_body: crate::Result<(CfInstallModpackResult, usize)> = async {
-        emit_cf_progress(
-            &on_progress,
-            &job_id,
-            &title,
-            icon_url.as_deref(),
-            Some(&instance_id),
-            "resolving_files",
-            0,
-            required_files.len(),
-            0.16,
+        let progress_ctx = CfProgressCtx {
+            on_progress: &on_progress,
+            job_id: &job_id,
+            title: &title,
+            icon_url: icon_url.as_deref(),
+            instance_id: &instance_id,
+        };
+        let outcome = install_manifest_files_to_instance(
+            required_files,
+            &api_key,
+            &state,
             None,
-        );
-
-        let file_ids: Vec<u64> =
-            required_files.iter().map(|f| f.file_id).collect();
-        let resolved_files = get_files_batch(&file_ids, &api_key).await?;
-
-        let files_by_id: HashMap<u64, CfFile> =
-            resolved_files.into_iter().map(|f| (f.id, f)).collect();
-
-        let mut project_ids_to_lookup: Vec<u64> = Vec::new();
-        let mut seen_projects = HashSet::new();
-        for entry in &required_files {
-            if let Some(f) = files_by_id.get(&entry.file_id)
-                && f.download_url.is_none()
-                && seen_projects.insert(entry.project_id)
-            {
-                project_ids_to_lookup.push(entry.project_id);
-            }
-        }
-
-        let mut mods_by_id: HashMap<u64, CfMod> = HashMap::new();
-        if !project_ids_to_lookup.is_empty() {
-            let url = format!("{CURSEFORGE_API_BASE}/v1/mods");
-            for chunk in project_ids_to_lookup.chunks(200) {
-                let body = serde_json::json!({ "modIds": chunk });
-                if let Ok(resp) = REQWEST_CLIENT
-                    .post(&url)
-                    .header("x-api-key", &api_key)
-                    .header("Accept", "application/json")
-                    .json(&body)
-                    .send()
-                    .await
-                    && resp.status().is_success()
-                    && let Ok(wrapper) = resp.json::<serde_json::Value>().await
-                    && let Some(arr) =
-                        wrapper.get("data").and_then(|d| d.as_array())
-                {
-                    for item in arr {
-                        if let Ok(m) =
-                            serde_json::from_value::<CfMod>(item.clone())
-                        {
-                            mods_by_id.insert(m.id, m);
-                        }
-                    }
-                }
-            }
-        }
-
-        let mut missing_hashes: Vec<String> = Vec::new();
-        for entry in &required_files {
-            if let Some(f) = files_by_id.get(&entry.file_id)
-                && f.download_url.is_none()
-                && let Some(sha1) = cf_file_sha1(f)
-            {
-                missing_hashes.push(sha1);
-            }
-        }
-        let modrinth_mirror_urls =
-            lookup_modrinth_urls_by_sha1(&missing_hashes).await;
-
-        let mut blocked_files = Vec::new();
-        let mut downloadable: Vec<(CfFile, CfBlockedFile)> = Vec::new();
-        let mut mirrored_from_modrinth: usize = 0;
-
-        for entry in required_files {
-            if let Some(cf_file) = files_by_id.get(&entry.file_id) {
-                let mut blocked_fallback = build_blocked_file(
-                    cf_file,
-                    mods_by_id.get(&entry.project_id),
-                    entry.project_id,
-                );
-                if blocked_fallback.class_id.is_none() {
-                    blocked_fallback.class_id = Some(CLASS_MODS);
-                }
-                if cf_file.download_url.is_some() {
-                    downloadable.push((cf_file.clone(), blocked_fallback));
-                } else if let Some(sha1) = cf_file_sha1(cf_file)
-                    && let Some(modrinth_url) = modrinth_mirror_urls.get(&sha1)
-                {
-                    let mut cloned = cf_file.clone();
-                    cloned.download_url = Some(modrinth_url.clone());
-                    mirrored_from_modrinth += 1;
-                    downloadable.push((cloned, blocked_fallback));
-                } else {
-                    blocked_files.push(blocked_fallback);
-                }
-            } else {
-                blocked_files.push(CfBlockedFile {
-                    project_id: entry.project_id,
-                    file_id: entry.file_id,
-                    file_name: format!("file-{}.jar", entry.file_id),
-                    download_page_url: manual_download_url(
-                        mods_by_id.get(&entry.project_id),
-                        entry.project_id,
-                        entry.file_id,
-                    ),
-                    sha1: None,
-                    class_id: Some(CLASS_MODS),
-                });
-            }
-        }
-
-        let total_mods = downloadable.len();
-        final_total_mods = total_mods;
-        emit_cf_progress(
-            &on_progress,
-            &job_id,
-            &title,
-            icon_url.as_deref(),
-            Some(&instance_id),
-            "downloading_mods",
-            0,
-            total_mods,
-            0.22,
-            None,
-        );
-
-        let completed = Arc::new(AtomicUsize::new(0));
-        let instance_id_ref = instance_id.as_str();
-        let state_ref = &state;
-        let on_progress_ref = &on_progress;
-        let job_id_ref = job_id.as_str();
-        let title_ref = title.as_str();
-        let icon_ref = icon_url.as_deref();
-
-        let download_results = futures::stream::iter(
-            downloadable.into_iter().map(|(cf_file, blocked_fallback)| {
-                let completed = Arc::clone(&completed);
-                async move {
-                    let item_res = async {
-                        let Some(url) = cf_file.download_url.as_deref() else {
-                            return Err(blocked_fallback);
-                        };
-                        let bytes = match download_bytes(url).await {
-                            Ok(b) => b,
-                            Err(_) => return Err(blocked_fallback),
-                        };
-                        if verify_sha1_if_present(&cf_file, &bytes).is_err() {
-                            return Err(blocked_fallback);
-                        }
-                        if add_bytes_to_instance(
-                            instance_id_ref,
-                            &cf_file.file_name,
-                            bytes,
-                            None,
-                            state_ref,
-                        )
-                        .await
-                        .is_err()
-                        {
-                            return Err(blocked_fallback);
-                        }
-                        Ok(())
-                    }
-                    .await;
-
-                    let done = completed.fetch_add(1, Ordering::Relaxed) + 1;
-                    emit_cf_progress(
-                        on_progress_ref,
-                        job_id_ref,
-                        title_ref,
-                        icon_ref,
-                        Some(instance_id_ref),
-                        "downloading_mods",
-                        done,
-                        total_mods,
-                        mod_download_progress(done, total_mods),
-                        None,
-                    );
-                    item_res
-                }
-            }),
+            &progress_ctx,
         )
-        .buffer_unordered(MAX_MODPACK_FILE_CONCURRENCY)
-        .collect::<Vec<_>>()
-        .await;
-
-        let mut installed_files = 0usize;
-        for res in download_results {
-            match res {
-                Ok(()) => installed_files += 1,
-                Err(failed_blocked) => blocked_files.push(failed_blocked),
-            }
-        }
+        .await?;
+        final_total_mods = outcome.total_download_candidates;
 
         emit_cf_progress(
             &on_progress,
@@ -1802,30 +2306,25 @@ pub async fn install_modpack_with_progress(
             icon_url.as_deref(),
             Some(&instance_id),
             "extracting_overrides",
-            total_mods,
-            total_mods,
+            outcome.total_download_candidates,
+            outcome.total_download_candidates,
             0.88,
             None,
         );
 
-        let instance_metadata = crate::api::instance::get(&instance_id)
-            .await?
-            .ok_or_else(|| {
-                ErrorKind::InputError("Created instance not found".to_string())
-            })?;
-        let instance_dir = state
-            .directories
-            .instances_dir()
-            .join(&instance_metadata.instance.path);
+        let (_, instance_dir) =
+            instance_dir_for_id(&instance_id, &state).await?;
         let overrides_name = manifest
             .overrides
             .unwrap_or_else(|| "overrides".to_string());
         let zip_bytes_overrides = zip_bytes;
+        let instance_dir_overrides = instance_dir.clone();
         tokio::task::spawn_blocking(move || {
             extract_pack_overrides_sync(
                 &zip_bytes_overrides,
                 &overrides_name,
-                &instance_dir,
+                &instance_dir_overrides,
+                false,
             )
         })
         .await??;
@@ -1837,11 +2336,14 @@ pub async fn install_modpack_with_progress(
             icon_url.as_deref(),
             Some(&instance_id),
             "finalizing",
-            total_mods,
-            total_mods,
+            outcome.total_download_candidates,
+            outcome.total_download_candidates,
             0.95,
             None,
         );
+
+        let link = build_instance_link(&mod_info, &pack_file, outcome.managed_files);
+        write_instance_link(&instance_dir, &link).await?;
 
         crate::state::sync_content_files(&instance_id, &state).await?;
 
@@ -1849,12 +2351,12 @@ pub async fn install_modpack_with_progress(
             CfInstallModpackResult {
                 instance_id: instance_id.clone(),
                 instance_name,
-                installed_files,
-                blocked_files,
+                installed_files: outcome.installed_files,
+                blocked_files: outcome.blocked_files,
                 installed_dependencies: Vec::new(),
-                mirrored_from_modrinth,
+                mirrored_from_modrinth: outcome.mirrored_from_modrinth,
             },
-            total_mods,
+            outcome.total_download_candidates,
         ))
     }
     .await;
@@ -1896,6 +2398,517 @@ pub async fn install_modpack_with_progress(
                 &title,
                 icon_url.as_deref(),
                 Some(&instance_id),
+                "failed",
+                0,
+                final_total_mods,
+                0.0,
+                Some(err.to_string()),
+            );
+            Err(err)
+        }
+    }
+}
+
+pub async fn get_instance_link(
+    instance_id: &str,
+) -> crate::Result<Option<CfInstanceLink>> {
+    let state = State::get().await?;
+    let (_, instance_dir) = instance_dir_for_id(instance_id, &state).await?;
+    read_instance_link(&instance_dir).await
+}
+
+pub async fn link_instance(
+    instance_id: &str,
+    mod_id: u64,
+    file_id: Option<u64>,
+) -> crate::Result<CfInstanceLink> {
+    let api_key = require_api_key().await?;
+    let state = State::get().await?;
+    let (_, instance_dir) = instance_dir_for_id(instance_id, &state).await?;
+
+    let mod_info = get_mod(mod_id).await?;
+    if mod_info.class_id.is_some_and(|c| c != CLASS_MODPACKS) {
+        return Err(ErrorKind::InputError(format!(
+            "Проект CurseForge #{} («{}») не является сборкой (Modpack).",
+            mod_info.id, mod_info.name
+        ))
+        .into());
+    }
+
+    let pack_file = if let Some(fid) = file_id {
+        get_mod_file(mod_id, fid, &api_key).await?
+    } else {
+        let mut files_resp =
+            get_mod_files(mod_id, None, None, Some(0), Some(15)).await?;
+        files_resp.data.sort_by(compare_cf_files_desc);
+        files_resp.data.into_iter().next().ok_or_else(|| {
+            ErrorKind::InputError(format!(
+                "У сборки «{}» нет доступных файлов на CurseForge.",
+                mod_info.name
+            ))
+        })?
+    };
+
+    let existing_managed = read_instance_link(&instance_dir)
+        .await?
+        .filter(|prev| prev.mod_id == mod_id && prev.file_id == pack_file.id)
+        .map(|prev| prev.managed_files)
+        .unwrap_or_default();
+
+    let link = build_instance_link(&mod_info, &pack_file, existing_managed);
+    write_instance_link(&instance_dir, &link).await?;
+    emit_instance(instance_id, InstancePayloadType::Edited).await?;
+    Ok(link)
+}
+
+pub async fn unlink_instance(instance_id: &str) -> crate::Result<()> {
+    let state = State::get().await?;
+    let (_, instance_dir) = instance_dir_for_id(instance_id, &state).await?;
+    delete_instance_link(&instance_dir).await?;
+    emit_instance(instance_id, InstancePayloadType::Edited).await?;
+    Ok(())
+}
+
+pub async fn resolve_modpack_ref(
+    reference: &str,
+) -> crate::Result<CfResolvedModpackRef> {
+    let parsed = parse_cf_modpack_reference(reference).ok_or_else(|| {
+        ErrorKind::InputError(
+            "Укажите корректную ссылку CurseForge, slug сборки или числовой Project ID."
+                .to_string(),
+        )
+    })?;
+
+    let api_key = require_api_key().await?;
+    match parsed {
+        ParsedCfRef::ModId { mod_id, file_id } => {
+            let mod_info = get_mod(mod_id).await?;
+            if mod_info.class_id.is_some_and(|c| c != CLASS_MODPACKS) {
+                return Err(ErrorKind::InputError(format!(
+                    "Проект CurseForge #{} («{}») не является сборкой (Modpack).",
+                    mod_info.id, mod_info.name
+                ))
+                .into());
+            }
+            Ok(CfResolvedModpackRef {
+                mod_info,
+                suggested_file_id: file_id,
+            })
+        }
+        ParsedCfRef::Slug { slug, file_id } => {
+            let url = format!("{CURSEFORGE_API_BASE}/v1/mods/search");
+            let query = [
+                ("gameId", MINECRAFT_GAME_ID.to_string()),
+                ("classId", CLASS_MODPACKS.to_string()),
+                ("slug", slug.clone()),
+            ];
+            let resp: CfSearchResponse =
+                cf_get_json(&url, &query, &api_key).await?;
+            if let Some(found) = resp
+                .data
+                .into_iter()
+                .find(|m| m.slug.eq_ignore_ascii_case(&slug))
+            {
+                return Ok(CfResolvedModpackRef {
+                    mod_info: found,
+                    suggested_file_id: file_id,
+                });
+            }
+
+            let fallback = search(CfSearchParams {
+                class_id: Some(CLASS_MODPACKS),
+                query: Some(slug.replace('-', " ")),
+                page_size: Some(25),
+                ..Default::default()
+            })
+            .await?;
+
+            let matched = fallback
+                .data
+                .into_iter()
+                .find(|m| m.slug.eq_ignore_ascii_case(&slug))
+                .ok_or_else(|| {
+                    ErrorKind::InputError(format!(
+                        "Сборка «{slug}» не найдена на CurseForge."
+                    ))
+                })?;
+
+            Ok(CfResolvedModpackRef {
+                mod_info: matched,
+                suggested_file_id: file_id,
+            })
+        }
+    }
+}
+
+pub async fn check_modpack_update(
+    instance_id: &str,
+) -> crate::Result<CfModpackUpdateInfo> {
+    let state = State::get().await?;
+    let (_, instance_dir) = instance_dir_for_id(instance_id, &state).await?;
+    let link = read_instance_link(&instance_dir).await?.ok_or_else(|| {
+        ErrorKind::InputError(
+            "Этот инстанс не привязан к сборке CurseForge.".to_string(),
+        )
+    })?;
+
+    let mut files_resp =
+        get_mod_files(link.mod_id, None, None, Some(0), Some(50)).await?;
+    files_resp.data.sort_by(compare_cf_files_desc);
+
+    let current_date_owned = files_resp
+        .data
+        .iter()
+        .find(|f| f.id == link.file_id)
+        .map(|f| f.file_date.clone())
+        .or_else(|| link.file_date.clone());
+    let current_date = current_date_owned.as_deref();
+
+    let newer_count = files_resp
+        .data
+        .iter()
+        .filter(|f| is_newer_cf_file(f, current_date, link.file_id))
+        .count();
+
+    let latest_file = files_resp.data.first().cloned();
+    let update_available = latest_file
+        .as_ref()
+        .is_some_and(|f| is_newer_cf_file(f, current_date, link.file_id));
+
+    Ok(CfModpackUpdateInfo {
+        link,
+        update_available,
+        latest_file,
+        available_files: files_resp.data,
+        newer_count,
+    })
+}
+
+pub async fn update_linked_modpack_with_progress(
+    instance_id: &str,
+    target_file_id: u64,
+    on_progress: Option<CfProgressCallback>,
+) -> crate::Result<CfUpdateModpackResult> {
+    let api_key = require_api_key().await?;
+    let state = State::get().await?;
+    let (instance_metadata, instance_dir) =
+        instance_dir_for_id(instance_id, &state).await?;
+
+    if instance_metadata.content_locked {
+        return Err(ErrorKind::InputError(
+            "Контент этого инстанса заблокирован от изменений.".to_string(),
+        )
+        .into());
+    }
+    if instance_metadata.instance.install_stage
+        != InstanceInstallStage::Installed
+    {
+        return Err(ErrorKind::InputError(
+            "Дождитесь завершения текущей установки перед обновлением сборки."
+                .to_string(),
+        )
+        .into());
+    }
+
+    let link = read_instance_link(&instance_dir).await?.ok_or_else(|| {
+        ErrorKind::InputError(
+            "Этот инстанс не привязан к сборке CurseForge.".to_string(),
+        )
+    })?;
+
+    let mod_info = get_mod(link.mod_id).await?;
+    let job_id = format!("cf-pack-update-{}", uuid::Uuid::new_v4());
+    let title = instance_metadata.instance.name.clone();
+    let icon_url = mod_icon_url(&mod_info).or_else(|| link.logo_url.clone());
+
+    emit_cf_progress(
+        &on_progress,
+        &job_id,
+        &title,
+        icon_url.as_deref(),
+        Some(instance_id),
+        "downloading_pack",
+        0,
+        0,
+        0.04,
+        None,
+    );
+
+    let (pack_file, zip_bytes, manifest) = match download_and_parse_modpack_zip(
+        &mod_info,
+        target_file_id,
+        &api_key,
+    )
+    .await
+    {
+        Ok(res) => res,
+        Err(err) => {
+            emit_cf_progress(
+                &on_progress,
+                &job_id,
+                &title,
+                icon_url.as_deref(),
+                Some(instance_id),
+                "failed",
+                0,
+                0,
+                0.0,
+                Some(err.to_string()),
+            );
+            return Err(err);
+        }
+    };
+
+    let new_game_version = manifest.minecraft.version.clone();
+    let (new_loader, raw_loader_version) =
+        parse_cf_loader(&manifest.minecraft.mod_loaders);
+    let resolved_loader_version = resolve_loader_version_for_instance(
+        &new_game_version,
+        new_loader,
+        raw_loader_version.as_deref(),
+        &state,
+    )
+    .await;
+
+    let loader_changed = new_game_version
+        != instance_metadata.applied_content_set.game_version
+        || new_loader != instance_metadata.applied_content_set.loader
+        || resolved_loader_version
+            != instance_metadata.applied_content_set.loader_version;
+
+    if loader_changed {
+        emit_cf_progress(
+            &on_progress,
+            &job_id,
+            &title,
+            icon_url.as_deref(),
+            Some(instance_id),
+            "updating_loader",
+            0,
+            0,
+            0.10,
+            None,
+        );
+
+        let loader_res: crate::Result<()> = async {
+            crate::state::edit_instance(
+                instance_id,
+                crate::state::EditInstance {
+                    content_set_patch: Some(
+                        crate::state::AppliedContentSetPatch {
+                            game_version: Some(new_game_version),
+                            loader: Some(new_loader),
+                            loader_version: Some(resolved_loader_version),
+                            ..Default::default()
+                        },
+                    ),
+                    ..Default::default()
+                },
+                &state,
+            )
+            .await?;
+
+            let job = crate::install::install_existing_instance(
+                instance_id.to_string(),
+                false,
+            )
+            .await?;
+            let job_uuid = uuid::Uuid::parse_str(&job.job_id)
+                .context("Invalid install job UUID")?;
+            crate::install::runner::wait_for_job(job_uuid, &state.pool).await?;
+            Ok(())
+        }
+        .await;
+
+        if let Err(err) = loader_res {
+            emit_cf_progress(
+                &on_progress,
+                &job_id,
+                &title,
+                icon_url.as_deref(),
+                Some(instance_id),
+                "failed",
+                0,
+                0,
+                0.0,
+                Some(err.to_string()),
+            );
+            return Err(err);
+        }
+    }
+
+    set_instance_install_stage(
+        instance_id,
+        InstanceInstallStage::PackInstalling,
+        &state.pool,
+    )
+    .await?;
+    let _ = emit_instance(instance_id, InstancePayloadType::Edited).await;
+
+    let required_files: Vec<CfPackManifestFile> = manifest
+        .files
+        .into_iter()
+        .filter(|f| f.required)
+        .collect();
+    let mut final_total_mods = required_files.len();
+
+    let update_body: crate::Result<(CfUpdateModpackResult, usize)> = async {
+        let progress_ctx = CfProgressCtx {
+            on_progress: &on_progress,
+            job_id: &job_id,
+            title: &title,
+            icon_url: icon_url.as_deref(),
+            instance_id,
+        };
+        let outcome = install_manifest_files_to_instance(
+            required_files,
+            &api_key,
+            &state,
+            Some(&instance_dir),
+            &progress_ctx,
+        )
+        .await?;
+        final_total_mods = outcome.total_download_candidates;
+
+        let new_managed_set: HashSet<String> = outcome
+            .managed_files
+            .iter()
+            .filter_map(|p| normalize_managed_path(p))
+            .map(|p| p.to_ascii_lowercase())
+            .collect();
+        let stale_files =
+            compute_stale_managed_files(&link.managed_files, &new_managed_set);
+        let mut removed_files = 0usize;
+        for stale_rel in stale_files {
+            if let Some(clean) = sanitize_zip_relative_path(&stale_rel) {
+                let target = instance_dir.join(&clean);
+                if tokio::fs::try_exists(&target).await.unwrap_or(false)
+                    && tokio::fs::remove_file(&target).await.is_ok()
+                {
+                    removed_files += 1;
+                }
+                let disabled_rel = format!(
+                    "{}.disabled",
+                    stale_rel.trim_end_matches(".disabled")
+                );
+                if !new_managed_set.contains(&disabled_rel.to_ascii_lowercase())
+                    && let Some(clean_disabled) =
+                        sanitize_zip_relative_path(&disabled_rel)
+                {
+                    let disabled_target = instance_dir.join(&clean_disabled);
+                    if tokio::fs::try_exists(&disabled_target)
+                        .await
+                        .unwrap_or(false)
+                        && tokio::fs::remove_file(&disabled_target)
+                            .await
+                            .is_ok()
+                    {
+                        removed_files += 1;
+                    }
+                }
+            }
+        }
+
+        emit_cf_progress(
+            &on_progress,
+            &job_id,
+            &title,
+            icon_url.as_deref(),
+            Some(instance_id),
+            "extracting_overrides",
+            outcome.total_download_candidates,
+            outcome.total_download_candidates,
+            0.88,
+            None,
+        );
+
+        let overrides_name = manifest
+            .overrides
+            .unwrap_or_else(|| "overrides".to_string());
+        let zip_bytes_overrides = zip_bytes;
+        let instance_dir_overrides = instance_dir.clone();
+        tokio::task::spawn_blocking(move || {
+            extract_pack_overrides_sync(
+                &zip_bytes_overrides,
+                &overrides_name,
+                &instance_dir_overrides,
+                true,
+            )
+        })
+        .await??;
+
+        emit_cf_progress(
+            &on_progress,
+            &job_id,
+            &title,
+            icon_url.as_deref(),
+            Some(instance_id),
+            "finalizing",
+            outcome.total_download_candidates,
+            outcome.total_download_candidates,
+            0.95,
+            None,
+        );
+
+        let updated_link =
+            build_instance_link(&mod_info, &pack_file, outcome.managed_files);
+        write_instance_link(&instance_dir, &updated_link).await?;
+
+        crate::state::sync_content_files(instance_id, &state).await?;
+
+        Ok((
+            CfUpdateModpackResult {
+                instance_id: instance_id.to_string(),
+                instance_name: instance_metadata.instance.name,
+                installed_files: outcome.installed_files,
+                skipped_files: outcome.skipped_files,
+                removed_files,
+                blocked_files: outcome.blocked_files,
+                mirrored_from_modrinth: outcome.mirrored_from_modrinth,
+                link: updated_link,
+            },
+            outcome.total_download_candidates,
+        ))
+    }
+    .await;
+
+    match update_body {
+        Ok((result, done_total)) => {
+            set_instance_install_stage(
+                instance_id,
+                InstanceInstallStage::Installed,
+                &state.pool,
+            )
+            .await?;
+            emit_instance(instance_id, InstancePayloadType::Edited).await?;
+            emit_cf_progress(
+                &on_progress,
+                &job_id,
+                &title,
+                icon_url.as_deref(),
+                Some(instance_id),
+                "succeeded",
+                done_total,
+                done_total,
+                1.0,
+                None,
+            );
+            Ok(result)
+        }
+        Err(err) => {
+            let _ = set_instance_install_stage(
+                instance_id,
+                InstanceInstallStage::Installed,
+                &state.pool,
+            )
+            .await;
+            let _ = emit_instance(instance_id, InstancePayloadType::Edited).await;
+            emit_cf_progress(
+                &on_progress,
+                &job_id,
+                &title,
+                icon_url.as_deref(),
+                Some(instance_id),
                 "failed",
                 0,
                 final_total_mods,
@@ -2406,7 +3419,7 @@ pub async fn claim_blocked_from_downloads(
 
     let state = State::get().await?;
     let mut used_paths: HashSet<PathBuf> = HashSet::new();
-    let mut sha1_cache: HashMap<PathBuf, (String, Vec<u8>)> = HashMap::new();
+    let mut sha1_cache: HashMap<PathBuf, String> = HashMap::new();
     let mut claimed_file_ids = Vec::new();
     let mut claimed_file_names = Vec::new();
 
@@ -2446,18 +3459,24 @@ pub async fn claim_blocked_from_downloads(
                 if !*is_recent || used_paths.contains(cand_path) {
                     continue;
                 }
-                if !sha1_cache.contains_key(cand_path)
-                    && let Ok(bytes) = tokio::fs::read(cand_path).await
+                if let Some(digest) = sha1_cache.get(cand_path) {
+                    if digest.eq_ignore_ascii_case(expected_sha1)
+                        && let Ok(bytes) = tokio::fs::read(cand_path).await
+                        && !bytes.is_empty()
+                    {
+                        matched_path = Some((cand_path.clone(), bytes));
+                        break;
+                    }
+                } else if let Ok(bytes) = tokio::fs::read(cand_path).await
                     && !bytes.is_empty()
                 {
                     let digest = sha1_smol::Sha1::from(&bytes).hexdigest();
-                    sha1_cache.insert(cand_path.clone(), (digest, bytes));
-                }
-                if let Some((digest, bytes)) = sha1_cache.get(cand_path)
-                    && digest.eq_ignore_ascii_case(expected_sha1)
-                {
-                    matched_path = Some((cand_path.clone(), bytes.clone()));
-                    break;
+                    let is_match = digest.eq_ignore_ascii_case(expected_sha1);
+                    sha1_cache.insert(cand_path.clone(), digest);
+                    if is_match {
+                        matched_path = Some((cand_path.clone(), bytes));
+                        break;
+                    }
                 }
             }
         }
@@ -2767,5 +3786,96 @@ mod tests {
         assert_eq!(json["total"], 10);
         assert_eq!(mod_download_progress(0, 0), 0.85);
         assert!((mod_download_progress(5, 10) - 0.535).abs() < 1e-6);
+    }
+
+    #[test]
+    fn parse_cf_modpack_reference_handles_ids_urls_and_slugs() {
+        assert_eq!(
+            parse_cf_modpack_reference("  925200 "),
+            Some(ParsedCfRef::ModId {
+                mod_id: 925200,
+                file_id: None
+            })
+        );
+        assert_eq!(
+            parse_cf_modpack_reference(
+                "https://www.curseforge.com/minecraft/modpacks/all-the-mods-10/"
+            ),
+            Some(ParsedCfRef::Slug {
+                slug: "all-the-mods-10".to_string(),
+                file_id: None
+            })
+        );
+        assert_eq!(
+            parse_cf_modpack_reference(
+                "https://www.curseforge.com/minecraft/modpacks/all-the-mods-10/files/6123456?foo=bar"
+            ),
+            Some(ParsedCfRef::Slug {
+                slug: "all-the-mods-10".to_string(),
+                file_id: Some(6123456)
+            })
+        );
+        assert_eq!(
+            parse_cf_modpack_reference(
+                "https://www.curseforge.com/minecraft/modpacks/prominence-2-rpg/download/5987654"
+            ),
+            Some(ParsedCfRef::Slug {
+                slug: "prominence-2-rpg".to_string(),
+                file_id: Some(5987654)
+            })
+        );
+        assert_eq!(
+            parse_cf_modpack_reference("https://www.curseforge.com/projects/925200/files/111"),
+            Some(ParsedCfRef::ModId {
+                mod_id: 925200,
+                file_id: Some(111)
+            })
+        );
+        assert_eq!(
+            parse_cf_modpack_reference("better-mc-fabric-bmc2"),
+            Some(ParsedCfRef::Slug {
+                slug: "better-mc-fabric-bmc2".to_string(),
+                file_id: None
+            })
+        );
+        assert_eq!(parse_cf_modpack_reference("   "), None);
+        assert_eq!(parse_cf_modpack_reference("https://example.com/not-cf"), None);
+    }
+
+    #[test]
+    fn compute_stale_managed_files_respects_case_disabled_and_traversal() {
+        let old = vec![
+            "mods/KeepMe.jar".to_string(),
+            "mods/DisabledKept.jar".to_string(),
+            "mods/RemovedMod.jar".to_string(),
+            "../escape.jar".to_string(),
+        ];
+        let mut new_set = HashSet::new();
+        new_set.insert("mods/keepme.jar".to_string());
+        new_set.insert("mods/disabledkept.jar.disabled".to_string());
+        new_set.insert("mods/added.jar".to_string());
+
+        let stale = compute_stale_managed_files(&old, &new_set);
+        assert_eq!(stale, vec!["mods/RemovedMod.jar".to_string()]);
+    }
+
+    #[test]
+    fn cf_instance_link_round_trips_json() {
+        let link = CfInstanceLink {
+            mod_id: 925200,
+            file_id: 6123456,
+            mod_name: "All the Mods 10".to_string(),
+            mod_slug: "all-the-mods-10".to_string(),
+            website_url: Some("https://www.curseforge.com/minecraft/modpacks/all-the-mods-10".to_string()),
+            logo_url: Some("https://media.forgecdn.net/logo.png".to_string()),
+            file_display_name: "ATM10-2.0.zip".to_string(),
+            file_name: "ATM10-2.0.zip".to_string(),
+            file_date: Some("2026-01-01T00:00:00Z".to_string()),
+            linked_at: "2026-12-06T09:00:00Z".to_string(),
+            managed_files: vec!["mods/jei.jar".to_string()],
+        };
+        let serialized = serde_json::to_string(&link).unwrap();
+        let deserialized: CfInstanceLink = serde_json::from_str(&serialized).unwrap();
+        assert_eq!(link, deserialized);
     }
 }

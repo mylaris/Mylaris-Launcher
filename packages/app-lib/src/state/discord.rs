@@ -1,16 +1,15 @@
-use std::sync::{Arc, atomic::AtomicBool};
+use std::sync::{Arc, Mutex, atomic::AtomicBool};
 
 use discord_rich_presence::{
     DiscordIpc, DiscordIpcClient,
     activity::{Activity, Assets},
 };
 use sqlx::SqlitePool;
-use tokio::sync::RwLock;
 
 use crate::state::ProcessManager;
 
 pub struct DiscordGuard {
-    client: Arc<RwLock<DiscordIpcClient>>,
+    client: Arc<Mutex<DiscordIpcClient>>,
     connected: Arc<AtomicBool>,
 }
 
@@ -21,7 +20,7 @@ impl DiscordGuard {
         let dipc = DiscordIpcClient::new("1578823224882630666");
 
         Ok(DiscordGuard {
-            client: Arc::new(RwLock::new(dipc)),
+            client: Arc::new(Mutex::new(dipc)),
             connected: Arc::new(AtomicBool::new(false)),
         })
     }
@@ -30,16 +29,28 @@ impl DiscordGuard {
     /// This MUST be called first in any client method that requires a connection, because those can PANIC if the client is not connected
     /// (No connection is different than a failed connection, the latter will not panic and can be retried)
     pub async fn retry_if_not_ready(&self) -> bool {
-        let mut client = self.client.write().await;
-        if !self.connected.load(std::sync::atomic::Ordering::Relaxed) {
-            if client.connect().is_ok() {
-                self.connected
-                    .store(true, std::sync::atomic::Ordering::Relaxed);
-                return true;
-            }
-            return false;
+        if self.connected.load(std::sync::atomic::Ordering::Relaxed) {
+            return true;
         }
-        true
+        let client = Arc::clone(&self.client);
+        let connected = Arc::clone(&self.connected);
+        tokio::task::spawn_blocking(move || {
+            let mut client = match client.lock() {
+                Ok(guard) => guard,
+                Err(poisoned) => poisoned.into_inner(),
+            };
+            if !connected.load(std::sync::atomic::Ordering::Relaxed) {
+                if client.connect().is_ok() {
+                    connected
+                        .store(true, std::sync::atomic::Ordering::Relaxed);
+                    return true;
+                }
+                return false;
+            }
+            true
+        })
+        .await
+        .unwrap_or(false)
     }
 
     /// Set the activity to the given message
@@ -71,27 +82,37 @@ impl DiscordGuard {
             return Ok(());
         }
 
-        let activity = Activity::new().state(msg).assets(
-            Assets::new()
-                .large_image("mylaris_logo")
-                .large_text("Mylaris Launcher"),
-        );
+        let client = Arc::clone(&self.client);
+        let connected = Arc::clone(&self.connected);
+        let msg = msg.to_string();
+        tokio::task::spawn_blocking(move || {
+            let activity = Activity::new().state(&msg).assets(
+                Assets::new()
+                    .large_image("mylaris_logo")
+                    .large_text("Mylaris Launcher"),
+            );
 
-        // Attempt to set the activity
-        // If the existing connection fails, attempt to reconnect and try again
-        let mut client: tokio::sync::RwLockWriteGuard<'_, DiscordIpcClient> =
-            self.client.write().await;
-        let res = client.set_activity(activity.clone());
+            let mut client = match client.lock() {
+                Ok(guard) => guard,
+                Err(poisoned) => poisoned.into_inner(),
+            };
+            let res = client.set_activity(activity.clone());
 
-        if reconnect_if_fail {
-            if let Err(_e) = res {
-                client.reconnect()?;
-                return Ok(client.set_activity(activity)?); // try again, but don't reconnect if it fails again
+            if reconnect_if_fail {
+                if res.is_err() {
+                    if let Err(err) = client.reconnect() {
+                        connected
+                            .store(false, std::sync::atomic::Ordering::Relaxed);
+                        return Err(err.into());
+                    }
+                    client.set_activity(activity)?;
+                }
+            } else {
+                res?;
             }
-        } else {
-            res?;
-        }
-
+            Ok::<(), crate::Error>(())
+        })
+        .await??;
         Ok(())
     }
 
@@ -105,19 +126,30 @@ impl DiscordGuard {
             return Ok(());
         }
 
-        // Attempt to clear the activity
-        // If the existing connection fails, attempt to reconnect and try again
-        let mut client = self.client.write().await;
-        let res = client.clear_activity();
+        let client = Arc::clone(&self.client);
+        let connected = Arc::clone(&self.connected);
+        tokio::task::spawn_blocking(move || {
+            let mut client = match client.lock() {
+                Ok(guard) => guard,
+                Err(poisoned) => poisoned.into_inner(),
+            };
+            let res = client.clear_activity();
 
-        if reconnect_if_fail {
-            if res.is_err() {
-                client.reconnect()?;
-                return Ok(client.clear_activity()?); // try again, but don't reconnect if it fails again
+            if reconnect_if_fail {
+                if res.is_err() {
+                    if let Err(err) = client.reconnect() {
+                        connected
+                            .store(false, std::sync::atomic::Ordering::Relaxed);
+                        return Err(err.into());
+                    }
+                    client.clear_activity()?;
+                }
+            } else {
+                res?;
             }
-        } else {
-            res?;
-        }
+            Ok::<(), crate::Error>(())
+        })
+        .await??;
         Ok(())
     }
 
@@ -130,7 +162,7 @@ impl DiscordGuard {
     ) -> crate::Result<()> {
         let settings = crate::state::Settings::get(pool).await?;
         if !settings.discord_rpc {
-            println!("Discord is disabled, clearing activity");
+            tracing::debug!("Discord is disabled, clearing activity");
             return self.clear_activity(true).await;
         }
 

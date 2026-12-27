@@ -42,9 +42,9 @@ const t = computed(() =>
 				unknown: 'Неизвестно',
 				autoSyncTitle: 'Автоматическая синхронизация при обновлении Modrinth App',
 				autoSyncDesc:
-					'Проверяет обновления при запуске и в фоне через задачу Windows (MylarisModrinthUpdateSync), автоматически собирает новую версию и предлагает перезапуск.',
-				taskActive: 'Фоновая задача Windows активна',
-				taskInactive: 'Фоновая задача Windows отключена',
+					'Проверяет обновления при запуске и каждые 15 минут, пока запущен Mylaris Launcher, незаметно собирает новую версию в фоне и предлагает перезапуск.',
+				taskActive: 'Работает только пока открыт лаунчер (без окон консоли)',
+				taskInactive: 'Автоматическая проверка отключена',
 				syncBtnUpdate: 'Обновить до',
 				syncBtnRebuild: 'Синхронизировать и пересобрать',
 				restartApplyBtn: 'Перезапустить и применить',
@@ -60,7 +60,7 @@ const t = computed(() =>
 					error: 'Ошибка',
 				} as Record<string, string>,
 				toastStarted: 'Синхронизация обновлений запущена в фоне',
-				toastAutoOn: 'Автосинхронизация и задача Windows включены',
+				toastAutoOn: 'Автосинхронизация включена (работает при запущенном лаунчере)',
 				toastAutoOff: 'Автосинхронизация отключена',
 			}
 		: {
@@ -73,9 +73,9 @@ const t = computed(() =>
 				unknown: 'Unknown',
 				autoSyncTitle: 'Automatically sync when Modrinth App updates',
 				autoSyncDesc:
-					'Checks updates at startup and in the background via Windows Task Scheduler (MylarisModrinthUpdateSync), rebuilds automatically, and prompts to restart.',
-				taskActive: 'Windows background task active',
-				taskInactive: 'Windows background task disabled',
+					'Checks updates on startup and every 15 minutes while Mylaris Launcher is running, rebuilds silently in the background, and prompts to restart.',
+				taskActive: 'Runs only while the launcher is open (no console windows)',
+				taskInactive: 'Automatic check disabled',
 				syncBtnUpdate: 'Update to',
 				syncBtnRebuild: 'Sync & rebuild now',
 				restartApplyBtn: 'Restart & apply update',
@@ -91,7 +91,7 @@ const t = computed(() =>
 					error: 'Error',
 				} as Record<string, string>,
 				toastStarted: 'Background update sync started',
-				toastAutoOn: 'Auto-sync and Windows background task enabled',
+				toastAutoOn: 'Auto-sync enabled (runs while the launcher is open)',
 				toastAutoOff: 'Auto-sync disabled',
 			},
 )
@@ -266,7 +266,7 @@ onUnmounted(() => {
 				<div class="text-sm font-medium text-contrast">{{ t.autoSyncTitle }}</div>
 				<div class="text-xs text-secondary mt-0.5">{{ t.autoSyncDesc }}</div>
 				<div class="text-xs text-secondary mt-1">
-					{{ status.backgroundTaskInstalled ? t.taskActive : t.taskInactive }}
+					{{ status.autoSyncEnabled ? t.taskActive : t.taskInactive }}
 				</div>
 			</div>
 			<Toggle

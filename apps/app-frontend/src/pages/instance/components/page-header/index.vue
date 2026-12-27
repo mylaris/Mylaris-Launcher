@@ -74,20 +74,39 @@
 
 		<template #actions>
 			<PageHeaderActions>
-				<Button
-					v-if="playing"
-					type="colored"
-					color="red"
-					size="xl"
-					native-type="button"
-					:disabled="stopping"
-					@click="emit('stop')"
-				>
-					<StopCircleIcon />
-					{{
-						stopping ? formatMessage(messages.stopping) : formatMessage(commonMessages.stopButton)
-					}}
-				</Button>
+				<template v-if="playing">
+					<Button
+						type="colored"
+						color="red"
+						size="xl"
+						native-type="button"
+						:disabled="stopping"
+						@click="emit('stop')"
+					>
+						<StopCircleIcon />
+						{{
+							stopping
+								? formatMessage(messages.stopping)
+								: runningCount > 1
+									? `${formatMessage(commonMessages.stopButton)} (${runningCount})`
+									: formatMessage(commonMessages.stopButton)
+						}}
+					</Button>
+					<IconButton
+						v-if="!instance.launch_blocked && instance.install_stage === 'installed'"
+						v-tooltip="isRu ? 'Открыть ещё окно' : 'Launch another window'"
+						type="colored"
+						color="brand"
+						size="xl"
+						native-type="button"
+						:label="isRu ? 'Открыть ещё окно' : 'Launch another window'"
+						:disabled="loading || stopping"
+						@click="emit(isServerInstance ? 'playServer' : 'play')"
+					>
+						<SpinnerIcon v-if="loading" class="animate-spin" />
+						<PlayIcon v-else />
+					</IconButton>
+				</template>
 				<Button
 					v-else-if="isInstalling"
 					type="colored"
@@ -175,17 +194,20 @@
 import type { Labrinth, SharedInstances } from '@modrinth/api-client'
 import {
 	ClockIcon,
+	CurseForgeIcon,
 	DownloadIcon,
 	ExternalIcon,
 	EyeIcon,
 	EyeOffIcon,
 	FolderOpenIcon,
+	LinkIcon,
 	LockIcon,
 	MoreVerticalIcon,
 	PackageIcon,
 	PlayIcon,
 	ReportIcon,
 	SettingsIcon,
+	SpinnerIcon,
 	StopCircleIcon,
 	TimerIcon,
 	UnknownIcon,
@@ -211,6 +233,7 @@ import { computed } from 'vue'
 
 import { libraryInstanceMessages } from '@/features/library/messages'
 import type { GameInstance } from '@/helpers/types'
+import i18n from '@/i18n.config'
 
 import InstanceHeaderServerMetadata from './instance-page-header-server-metadata.vue'
 
@@ -281,6 +304,7 @@ const props = withDefaults(
 		showInstancePlayTime?: boolean
 		timePlayed?: number
 		playing?: boolean
+		runningCount?: number
 		loading?: boolean
 		stopping?: boolean
 		loadingServerPing?: boolean
@@ -291,6 +315,7 @@ const props = withDefaults(
 		minecraftServer?: Labrinth.Projects.v3.Project['minecraft_server']
 		canHideFromLibrary?: boolean
 		hiddenFromLibrary?: boolean
+		cfLinked?: boolean
 	}>(),
 	{
 		iconSrc: null,
@@ -298,6 +323,7 @@ const props = withDefaults(
 		showInstancePlayTime: false,
 		timePlayed: 0,
 		playing: false,
+		runningCount: 0,
 		loading: false,
 		stopping: false,
 		loadingServerPing: false,
@@ -308,6 +334,7 @@ const props = withDefaults(
 		minecraftServer: undefined,
 		canHideFromLibrary: false,
 		hiddenFromLibrary: false,
+		cfLinked: false,
 	},
 )
 
@@ -322,7 +349,10 @@ const emit = defineEmits<{
 	createShortcut: []
 	toggleHidden: []
 	report: [event?: MouseEvent]
+	linkCurseforge: []
 }>()
+
+const isRu = computed(() => /^(ru|uk|be|kk)/i.test(i18n.global.locale.value))
 
 const installingStages = ['installing', 'pack_installing', 'minecraft_installing']
 
@@ -376,6 +406,21 @@ const moreActions = computed<ButtonMenuOption[]>(() => {
 			action: () => emit('openFolder'),
 		},
 	]
+
+	if (!props.instance.quarantined && !props.instance.content_locked) {
+		actions.push({
+			id: 'link-curseforge',
+			label: props.cfLinked
+				? isRu.value
+					? 'Привязка CurseForge'
+					: 'CurseForge link settings'
+				: isRu.value
+					? 'Привязать к CurseForge'
+					: 'Link to CurseForge',
+			icon: props.cfLinked ? CurseForgeIcon : LinkIcon,
+			action: () => emit('linkCurseforge'),
+		})
+	}
 
 	if (!props.instance.quarantined) {
 		actions.push({

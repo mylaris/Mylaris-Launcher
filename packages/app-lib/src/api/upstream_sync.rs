@@ -12,6 +12,7 @@ use crate::util::fetch::REQWEST_CLIENT;
 const MODRINTH_UPDATES_URL: &str = "https://launcher-files.modrinth.com/updates.json";
 const STATE_FILE_NAME: &str = "modrinth_update_sync.json";
 const LOCK_FILE_NAME: &str = "modrinth_update_sync.lock";
+#[cfg(windows)]
 const SCHEDULED_TASK_NAME: &str = "MylarisModrinthUpdateSync";
 
 #[cfg(windows)]
@@ -222,17 +223,17 @@ async fn fetch_online_modrinth_release() -> Option<OnlineModrinthRelease> {
     response.json::<OnlineModrinthRelease>().await.ok()
 }
 
-async fn is_background_task_installed() -> bool {
+async fn remove_legacy_scheduled_task() {
     #[cfg(windows)]
     {
         let mut cmd = tokio::process::Command::new("schtasks");
-        cmd.args(["/Query", "/TN", SCHEDULED_TASK_NAME])
+        cmd.args(["/Delete", "/TN", SCHEDULED_TASK_NAME, "/F"])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
             .creation_flags(CREATE_NO_WINDOW);
-        if let Ok(status) = cmd.status().await {
-            return status.success();
-        }
+        let _ = cmd.status().await;
     }
-    false
 }
 
 async fn is_sync_lock_active() -> bool {
@@ -354,9 +355,8 @@ pub async fn get_modrinth_update_sync_status(
     }
 
     let _ = save_state(&state).await;
-    let bg_installed = is_background_task_installed().await;
 
-    Ok(build_status(state, bg_installed, pending_binary_ready))
+    Ok(build_status(state, false, pending_binary_ready))
 }
 
 pub async fn start_modrinth_update_sync(force: bool) -> crate::Result<ModrinthSyncStatus> {
@@ -369,8 +369,7 @@ pub async fn start_modrinth_update_sync(force: bool) -> crate::Result<ModrinthSy
             .as_deref()
             .map(Path::new)
             .is_some_and(Path::is_file);
-        let bg_installed = is_background_task_installed().await;
-        return Ok(build_status(state, bg_installed, pending_ready));
+        return Ok(build_status(state, false, pending_ready));
     }
 
     if let Some(release) = fetch_online_modrinth_release().await
@@ -415,7 +414,10 @@ pub async fn start_modrinth_update_sync(force: bool) -> crate::Result<ModrinthSy
         }
         cmd.arg("-Quiet");
         use std::os::windows::process::CommandExt;
-        cmd.creation_flags(CREATE_NO_WINDOW);
+        cmd.stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW);
         cmd.spawn().map_err(|e| {
             ErrorKind::InputError(format!("Не удалось запустить скрипт синхронизации: {e}"))
         })?;
@@ -430,48 +432,11 @@ pub async fn start_modrinth_update_sync(force: bool) -> crate::Result<ModrinthSy
         .into());
     }
 
-    let bg_installed = is_background_task_installed().await;
-    Ok(build_status(state, bg_installed, false))
+    Ok(build_status(state, false, false))
 }
 
 pub async fn set_modrinth_auto_sync(enabled: bool) -> crate::Result<ModrinthSyncStatus> {
-    #[cfg(windows)]
-    {
-        let script = sync_script_path()?;
-        let script_str = script.to_string_lossy().to_string();
-        if enabled {
-            let ps = r#"
-$taskName = 'MylarisModrinthUpdateSync'
-$scriptPath = $env:MYLARIS_SYNC_SCRIPT
-$arg = "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$scriptPath`" -Quiet"
-$action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $arg
-$logonUser = if ($env:USERDOMAIN) { "$env:USERDOMAIN\$env:USERNAME" } else { $env:USERNAME }
-$t1 = New-ScheduledTaskTrigger -AtLogOn -User $logonUser
-$t2 = New-ScheduledTaskTrigger -Once -At ([DateTime]::Now.AddMinutes(2)) -RepetitionInterval (New-TimeSpan -Minutes 30)
-$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Hours 1) -Hidden
-Register-ScheduledTask -TaskName $taskName -Action $action -Trigger @($t1, $t2) -Settings $settings -Description 'Synchronizes upstream Modrinth App updates into Mylaris Launcher' -Force | Out-Null
-"#;
-            let mut cmd = tokio::process::Command::new("powershell");
-            cmd.args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", ps])
-                .env("MYLARIS_SYNC_SCRIPT", &script_str)
-                .creation_flags(CREATE_NO_WINDOW);
-            let out = cmd.output().await.map_err(|e| {
-                ErrorKind::InputError(format!("Не удалось настроить задачу Windows: {e}"))
-            })?;
-            if !out.status.success() {
-                let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
-                return Err(ErrorKind::InputError(format!(
-                    "Не удалось создать задачу автосинхронизации Windows: {err}"
-                ))
-                .into());
-            }
-        } else {
-            let mut cmd = tokio::process::Command::new("schtasks");
-            cmd.args(["/Delete", "/TN", SCHEDULED_TASK_NAME, "/F"])
-                .creation_flags(CREATE_NO_WINDOW);
-            let _ = cmd.output().await;
-        }
-    }
+    remove_legacy_scheduled_task().await;
 
     let mut state = load_state().await;
     state.auto_sync_enabled = enabled;
@@ -518,7 +483,10 @@ pub async fn apply_pending_modrinth_update() -> crate::Result<()> {
         .arg("-StateFile")
         .arg(&state_file);
         use std::os::windows::process::CommandExt;
-        cmd.creation_flags(CREATE_NO_WINDOW);
+        cmd.stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW);
         cmd.spawn().map_err(|e| {
             ErrorKind::InputError(format!("Не удалось запустить скрипт применения обновления: {e}"))
         })?;

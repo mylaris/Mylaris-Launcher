@@ -168,10 +168,17 @@ impl State {
             .store(true, std::sync::atomic::Ordering::Release);
         tokio::spawn(async move {
             loop {
-                if let Err(error) =
-                    content_store::migrate_instance_copies(state).await
-                {
-                    tracing::warn!("Content copy migration deferred: {error}");
+                match content_store::migrate_instance_copies(state).await {
+                    Ok(false) => {
+                        tracing::debug!(
+                            "Content copy migration complete; stopping periodic check"
+                        );
+                        break;
+                    }
+                    Ok(true) => {}
+                    Err(error) => {
+                        tracing::warn!("Content copy migration deferred: {error}");
+                    }
                 }
                 tokio::time::sleep(std::time::Duration::from_secs(10)).await;
             }
@@ -214,12 +221,15 @@ impl State {
                 Arc::clone(state),
             );
             crate::api::instance::start_game_locale_indexer(Arc::clone(state));
-            instances::watcher::watch_instances_init(
-                &state.file_watcher,
-                &state.directories,
-                &state.pool,
-            )
-            .await;
+            let watcher_state = Arc::clone(state);
+            tokio::task::spawn(async move {
+                instances::watcher::watch_instances_init(
+                    &watcher_state.file_watcher,
+                    &watcher_state.directories,
+                    &watcher_state.pool,
+                )
+                .await;
+            });
 
             if let Err(error) = state
                 .process_manager

@@ -1,11 +1,11 @@
 import { injectNotificationManager } from '@modrinth/ui'
-import { computed, type MaybeRefOrGetter, onMounted, ref, toValue } from 'vue'
+import { computed, type MaybeRefOrGetter, ref, toValue, watch } from 'vue'
 import { useRouter } from 'vue-router'
 
 import { useAppEvent } from '@/composables/use-app-event'
 import { handleSevereError } from '@/composables/use-error.js'
+import { useRunningProcesses } from '@/composables/use-running-processes'
 import { kill, run } from '@/helpers/instance'
-import { get_by_instance_id } from '@/helpers/process'
 import type { GameInstance } from '@/helpers/types'
 import { showInstanceInFolder } from '@/helpers/utils.js'
 
@@ -29,7 +29,19 @@ export function useInstanceActions(
 	const router = useRouter()
 	const instance = computed(() => toValue(instanceSource))
 
-	const playing = ref(false)
+	const { runningInstanceIds, runningInstanceCounts, refreshRunningProcesses } =
+		useRunningProcesses()
+	const stoppedOptimistically = ref(false)
+	const runningCount = computed(() =>
+		stoppedOptimistically.value ? 0 : (runningInstanceCounts.value.get(instance.value.id) ?? 0),
+	)
+	const runningInBackend = computed(() => runningInstanceIds.value.has(instance.value.id))
+	watch(runningInBackend, (running) => {
+		if (!running) {
+			stoppedOptimistically.value = false
+		}
+	})
+	const playing = computed(() => !stoppedOptimistically.value && runningInBackend.value)
 	const loading = ref(false)
 	const currentEvent = ref<ProcessEvent | null>(null)
 	const modLoading = computed(
@@ -46,25 +58,27 @@ export function useInstanceActions(
 	}
 
 	const checkProcess = async () => {
-		const runningProcesses = (await get_by_instance_id(instance.value.id).catch(handleError)) ?? []
-		playing.value = runningProcesses.length > 0
+		await refreshRunningProcesses()
 	}
 
 	const play = async (event: MouseEvent | null) => {
 		event?.stopPropagation()
 		if (instance.value.launch_blocked || installing.value || modLoading.value) return
 		loading.value = true
-		await run(instance.value.id).catch((err) =>
-			handleSevereError(err, { instanceId: instance.value.id }),
-		)
+		await run(instance.value.id)
+			.then(() => refreshRunningProcesses())
+			.catch((err) => handleSevereError(err, { instanceId: instance.value.id }))
 		loading.value = false
 	}
 
 	const stop = async (event: MouseEvent | null) => {
 		event?.stopPropagation()
-		playing.value = false
+		stoppedOptimistically.value = true
 
-		await kill(instance.value.id).catch(handleError)
+		await kill(instance.value.id).catch((err) => {
+			stoppedOptimistically.value = false
+			handleError(err)
+		})
 	}
 
 	const seeInstance = async () => {
@@ -87,12 +101,10 @@ export function useInstanceActions(
 	useAppEvent('process', (event) => {
 		if (event.instance_id === instance.value.id) {
 			currentEvent.value = event.event
-			playing.value = event.event === 'launched'
+			if (event.event === 'launched' || event.event === 'finished') {
+				stoppedOptimistically.value = false
+			}
 		}
-	})
-
-	onMounted(() => {
-		void checkProcess()
 	})
 
 	const card = computed<InstanceCard>(() => ({
@@ -107,6 +119,7 @@ export function useInstanceActions(
 
 	return {
 		playing,
+		runningCount,
 		loading,
 		modLoading,
 		installing,

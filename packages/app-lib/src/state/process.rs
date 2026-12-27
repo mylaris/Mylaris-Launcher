@@ -267,28 +267,47 @@ impl ProcessManager {
         let relative_log_path = PathBuf::from_iter(LAUNCHER_LOG_PATH);
         let log_path = instance_dir.join(&relative_log_path);
 
-        clear_log_buffer(instance_id);
+        let already_running = self
+            .processes
+            .iter()
+            .any(|entry| entry.value().metadata.instance_id == instance_id);
+
+        if already_running {
+            push_log_line(
+                instance_id,
+                format!(
+                    "# Launching additional Minecraft window at {}",
+                    chrono::Local::now().format("%Y-%m-%d %H:%M:%S")
+                ),
+            );
+        } else {
+            clear_log_buffer(instance_id);
+        }
 
         let log_header = format!(
             "# Minecraft launcher log started at {}\n# Instance: {instance_path} \n\n\n",
             chrono::Local::now().format("%Y-%m-%d %H:%M:%S")
         );
-        let log_file = open_no_follow(
-            &instance_dir,
-            &relative_log_path,
-            OpenMode::Truncate,
-        )
-        .and_then(|mut file| {
-            file.write_all(log_header.as_bytes())?;
-            Ok(Arc::new(file))
-        })
-        .inspect_err(|error| {
-            tracing::warn!(
-                "Unable to write launcher log {}: {error}",
-                log_path.display()
-            );
-        })
-        .ok();
+        let log_file = if already_running {
+            None
+        } else {
+            open_no_follow(
+                &instance_dir,
+                &relative_log_path,
+                OpenMode::Truncate,
+            )
+            .and_then(|mut file| {
+                file.write_all(log_header.as_bytes())?;
+                Ok(Arc::new(file))
+            })
+            .inspect_err(|error| {
+                tracing::warn!(
+                    "Unable to write launcher log {}: {error}",
+                    log_path.display()
+                );
+            })
+            .ok()
+        };
 
         let mut command =
             modrinth_sandbox::minecraft::setup_minecraft_command(mc_command)

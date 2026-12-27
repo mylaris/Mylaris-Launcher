@@ -26,6 +26,7 @@ import { toError } from '@/helpers/errors'
 import { install_duplicate_instance } from '@/helpers/install'
 import { edit, edit_icon } from '@/helpers/instance'
 import { FAVORITES_GROUP_ID } from '@/helpers/instance-groups'
+import i18n from '@/i18n.config'
 
 import { injectInstanceActions } from './instance-actions/context'
 import type { InstanceCard } from './use-instance-actions'
@@ -153,6 +154,7 @@ export function useInstanceMenu() {
 		const isFavorite = item.instance.group_ids.includes(FAVORITES_GROUP_ID)
 		const installing = item.instance.install_stage.includes('installing')
 		const canAddContent = !item.instance.content_locked && !item.instance.link && !installing
+		const isRu = /^(ru|uk|be|kk)/i.test(i18n.global.locale.value)
 
 		return [
 			{
@@ -162,6 +164,15 @@ export function useInstanceMenu() {
 				shown: item.playing,
 				tone: 'red',
 				action: () => void item.stop(null),
+			},
+			{
+				id: 'play_another',
+				label: isRu ? 'Открыть ещё окно' : 'Launch another window',
+				icon: PlayIcon,
+				shown: item.playing && !item.instance.launch_blocked,
+				disabled: installing,
+				tone: 'brand',
+				action: () => void item.play(null),
 			},
 			{
 				id: 'play',

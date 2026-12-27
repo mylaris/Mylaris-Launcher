@@ -46,6 +46,7 @@
 				:show-instance-play-time="showInstancePlayTime"
 				:time-played="timePlayed"
 				:playing="playing"
+				:running-count="runningCount"
 				:loading="loading || checkingSharedInstanceLaunch || instanceLaunch.isStarting(instance.id)"
 				:stopping="stopping"
 				:loading-server-ping="loadingServerPing"
@@ -56,6 +57,7 @@
 				:minecraft-server="minecraftServer"
 				:can-hide-from-library="canHideInstance"
 				:hidden-from-library="hiddenFromLibrary"
+				:cf-linked="!!cfLink"
 				@repair="() => repairInstance()"
 				@stop="() => stopInstance()"
 				@play="() => startInstance()"
@@ -66,6 +68,13 @@
 				@create-shortcut="() => createShortcut()"
 				@toggle-hidden="() => toggleHiddenFromLibrary()"
 				@report="reportSharedInstance"
+				@link-curseforge="() => cfLinkModal?.show()"
+			/>
+			<CurseForgeLinkModal
+				ref="cfLinkModal"
+				:instance="instance"
+				:current-link="cfLink"
+				@linked="refreshCfLinkOnly"
 			/>
 		</div>
 		<div :class="['px-6', { 'shrink-0': isFixedRender }]">
@@ -84,6 +93,14 @@
 				@published="refreshInstance"
 				@delete="requestInstanceDeletion"
 				@review-update="reviewSharedInstanceUpdate"
+			/>
+			<CurseForgeModpackBanner
+				:key="instance.id"
+				class="mt-3"
+				:instance="instance"
+				:offline="offline"
+				@updated="() => sharedInstanceState.refreshAvailability()"
+				@open-link-modal="() => cfLinkModal?.show()"
 			/>
 		</div>
 		<div :class="['p-6 pt-4', { 'min-h-0 flex-1 overflow-y-auto': isFixedRender }]">
@@ -134,6 +151,8 @@ import { computed, type ComputedRef, onUnmounted, ref, shallowRef, watch } from 
 import { onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 
 import ExportModal from '@/components/ui/ExportModal.vue'
+import CurseForgeLinkModal from '@/components/ui/curseforge/CurseForgeLinkModal.vue'
+import CurseForgeModpackBanner from '@/components/ui/curseforge/CurseForgeModpackBanner.vue'
 import ConfirmDeleteInstanceModal from '@/components/ui/modal/ConfirmDeleteInstanceModal.vue'
 import UpdateToPlayModal from '@/components/ui/modal/UpdateToPlayModal.vue'
 import SharedInstanceInstallModal from '@/components/ui/shared-instances/shared-instance-install-modal/index.vue'
@@ -148,6 +167,7 @@ import { linkedModpackContentCountsQueryOptions } from '@/features/instances/que
 import InstanceSettingsModal from '@/features/instances/settings-modal/index.vue'
 import { useHiddenInstances } from '@/features/library/hidden-instances/use-hidden-instances'
 import { serverStatusQueryOptions } from '@/features/servers/queries'
+import { cfGetInstanceLink } from '@/helpers/curseforge'
 import { toError } from '@/helpers/errors'
 import {
 	getSharedInstanceUnavailableReason,
@@ -170,6 +190,7 @@ import { useSharedInstanceErrors } from '@/helpers/shared-instance-errors'
 import type { GameInstance } from '@/helpers/types'
 import { createInstanceShortcut, showInstanceInFolder } from '@/helpers/utils.js'
 import { start_join_server } from '@/helpers/worlds'
+import i18n from '@/i18n.config'
 import { provideInstanceBackup } from '@/providers/instance-backup'
 import { injectServerInstall } from '@/providers/server-install'
 import { useRootBreadcrumb } from '@/shared/breadcrumbs'
@@ -264,6 +285,16 @@ useQuery(
 	})),
 )
 const instance = computed(() => instanceQuery.data.value)
+const cfLinkModal = ref<InstanceType<typeof CurseForgeLinkModal> | null>(null)
+const cfLinkQuery = useQuery(
+	computed(() => ({
+		queryKey: ['cf-instance-link', instanceId.value],
+		queryFn: () => cfGetInstanceLink(instanceId.value),
+		enabled: !!instanceId.value,
+		networkMode: 'always' as const,
+	})),
+)
+const cfLink = computed(() => cfLinkQuery.data.value ?? null)
 
 const {
 	hiddenIds: hiddenInstanceIds,
@@ -351,7 +382,8 @@ const processesQuery = useQuery(
 		enabled: !!instanceId.value,
 	})),
 )
-const playing = computed(() => (processesQuery.data.value?.length ?? 0) > 0)
+const runningCount = computed(() => processesQuery.data.value?.length ?? 0)
+const playing = computed(() => runningCount.value > 0)
 
 async function ensureCriticalContent(targetInstanceId: string) {
 	await queryClient.ensureQueryData(
@@ -516,8 +548,19 @@ const playersOnline = computed(() => serverStatus.value?.players?.online)
 const ping = computed(() => serverStatus.value?.ping)
 const loadingServerPing = computed(() => serverStatusQuery.isFetched.value || offline.value)
 
+async function refreshCfLinkOnly() {
+	await cfLinkQuery.refetch()
+}
+
 async function refreshInstance() {
-	await Promise.all([instanceQuery.refetch(), sharedInstanceState.refreshAvailability()])
+	await Promise.all([
+		instanceQuery.refetch(),
+		cfLinkQuery.refetch(),
+		sharedInstanceState.refreshAvailability(),
+	])
+	if (instance.value?.id) {
+		await invalidateContent(instance.value.id)
+	}
 }
 
 async function refreshPlayState() {
@@ -641,7 +684,7 @@ const launchInstance = async (address?: string) => {
 		await instanceLaunch.run(currentInstance.id, async () => {
 			if (address) await start_join_server(currentInstance.id, address)
 			else await run(currentInstance.id)
-			queryClient.setQueryData(instanceKeys.processes(currentInstance.id), [true])
+			await processesQuery.refetch()
 		})
 	} catch (err) {
 		handleSevereError(err, { instanceId: currentInstance.id })
@@ -708,7 +751,6 @@ const startInstance = async (address?: string, skipOfflineWarning = false) => {
 	if (
 		checkingSharedInstanceLaunch.value ||
 		loading.value ||
-		playing.value ||
 		instanceLaunch.isStarting(instance.value.id)
 	)
 		return
@@ -913,6 +955,16 @@ const handleRightClick = (event: MouseEvent) => {
 			action: () => void stopInstance(),
 		},
 		{
+			id: 'play_another',
+			label: /^(ru|uk|be|kk)/i.test(i18n.global.locale.value)
+				? 'Открыть ещё окно'
+				: 'Launch another window',
+			icon: PlayIcon,
+			shown: playing.value && !instance.value?.launch_blocked,
+			tone: 'brand',
+			action: () => void startInstance(),
+		},
+		{
 			id: 'play',
 			label: formatMessage(messages.play),
 			icon: PlayIcon,
@@ -1001,11 +1053,11 @@ useAppEvent('instance', async (event) => {
 useAppEvent('process', (event) => {
 	if (event.instance_id !== instanceId.value) return
 	if (event.event === 'finished') {
-		queryClient.setQueryData(instanceKeys.processes(event.instance_id), [])
+		void processesQuery.refetch()
 		useInstanceConsole(event.instance_id).invalidate()
 		void queryClient.invalidateQueries({ queryKey: instanceKeys.logs(event.instance_id) })
 	} else if (event.event === 'launched') {
-		queryClient.setQueryData(instanceKeys.processes(event.instance_id), [true])
+		void processesQuery.refetch()
 	}
 })
 

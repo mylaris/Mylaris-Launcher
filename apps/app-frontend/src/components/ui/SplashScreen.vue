@@ -29,7 +29,7 @@
 <script setup>
 import { ModrinthIcon } from '@modrinth/assets'
 import { defineMessages, injectLoadingState, useVIntl } from '@modrinth/ui'
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 
 import ProgressBar from '@/components/ui/ProgressBar.vue'
 import { useAppEvent } from '@/composables/use-app-event'
@@ -59,11 +59,23 @@ const message = computed(() =>
 	directoryMoveFraction.value === null ? null : formatMessage(messages.movingAppDirectory),
 )
 
-const MIN_DISPLAY_MS = 500
+const MIN_DISPLAY_MS = 150
 const mountedAt = Date.now()
+let loadingInterval = null
 
 const loading = injectLoadingState()
 onMounted(() => debugStartup('Splash mounted'))
+
+function stopFakeLoading() {
+	if (loadingInterval !== null) {
+		clearInterval(loadingInterval)
+		loadingInterval = null
+	}
+}
+
+onUnmounted(() => {
+	stopFakeLoading()
+})
 
 function onAfterLeave() {
 	debugStartup('Splash fade completed', { displayedMs: Date.now() - mountedAt })
@@ -93,6 +105,7 @@ watch(
 				debugStartup('Splash dismissal deferred: new loading work')
 				return
 			}
+			stopFakeLoading()
 			doneLoading.value = true
 			debugStartup('Splash fade started', { displayedMs: Date.now() - mountedAt })
 		}, delay)
@@ -101,12 +114,14 @@ watch(
 )
 
 function fakeLoadingIncrease() {
-	if (loadingProgress.value < 95) {
-		setTimeout(() => {
-			loadingProgress.value += 2
-			fakeLoadingIncrease()
-		}, 5)
-	}
+	stopFakeLoading()
+	loadingInterval = setInterval(() => {
+		if (doneLoading.value || loadingProgress.value >= 95) {
+			stopFakeLoading()
+			return
+		}
+		loadingProgress.value = Math.min(95, loadingProgress.value + 8)
+	}, 50)
 }
 
 useAppEvent('loading', (e) => {
@@ -130,7 +145,7 @@ useAppEvent('loading', (e) => {
 }
 
 .splash-fade-leave-active {
-	transition: opacity 0.3s ease-in-out;
+	transition: opacity 0.18s ease-in-out;
 }
 
 .splash-fade-leave-to {

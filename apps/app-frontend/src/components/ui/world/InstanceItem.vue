@@ -26,11 +26,11 @@ import {
 } from '@modrinth/ui'
 import { capitalizeString } from '@modrinth/utils/utils'
 import type { Dayjs } from 'dayjs'
-import { computed, onMounted, ref, useTemplateRef } from 'vue'
+import { computed, ref, useTemplateRef } from 'vue'
 import { useRouter } from 'vue-router'
 
-import { useAppEvent } from '@/composables/use-app-event'
 import { handleSevereError } from '@/composables/use-error.js'
+import { useRunningProcesses } from '@/composables/use-running-processes'
 import { getInstanceIconUrl, kill, run } from '@/helpers/instance'
 import { get_by_instance_id } from '@/helpers/process'
 import type { GameInstance } from '@/helpers/types'
@@ -101,8 +101,9 @@ const loader = computed(() => {
 	}
 })
 
+const { runningInstanceIds } = useRunningProcesses()
 const loading = ref(false)
-const playing = ref(false)
+const playing = computed(() => runningInstanceIds.value.has(props.instance.id))
 const installing = computed(() => props.instance.install_stage.includes('installing'))
 
 const play = async (event: MouseEvent) => {
@@ -137,20 +138,6 @@ const stop = async (event: MouseEvent) => {
 	emit('stop')
 	loading.value = false
 }
-
-useAppEvent('process', async () => {
-	await checkProcess()
-})
-
-const checkProcess = async () => {
-	const runningProcesses = await get_by_instance_id(props.instance.id).catch(handleError)
-
-	playing.value = runningProcesses.length > 0
-}
-
-onMounted(() => {
-	checkProcess()
-})
 
 const cardOptions = useTemplateRef('cardOptions')
 const showStop = computed(() => playing.value && !loading.value)

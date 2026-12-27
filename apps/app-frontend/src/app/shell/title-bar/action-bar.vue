@@ -436,65 +436,111 @@ function formatLoadingBars(loadingBar: LoadingBar): LoadingBar {
 	return formatted
 }
 
-async function refreshLoadingBars() {
-	const bars: Record<string, LoadingBar> = await progress_bars_list().catch((error) => {
-		handleError(error)
-		return {}
-	})
+const IGNORED_LOADING_BAR_TYPES = new Set([
+	'launcher_update',
+	'java_download',
+	'pack_file_download',
+	'pack_download',
+	'minecraft_download',
+	'copy_instance',
+])
 
-	currentLoadingBars.value = Object.values(bars)
-		.map(formatLoadingBars)
-		.filter(
-			(bar) =>
-				bar?.bar_type?.type !== 'launcher_update' &&
-				![
-					'java_download',
-					'pack_file_download',
-					'pack_download',
-					'minecraft_download',
-					'copy_instance',
-				].includes(bar?.bar_type?.type ?? ''),
+const LOADING_REFRESH_THROTTLE_MS = 150
+let loadingRefreshInFlight = false
+let loadingRefreshPending = false
+let loadingRefreshTimer: ReturnType<typeof setTimeout> | null = null
+let lastLoadingRefreshAt = 0
+let isUnmounted = false
+
+async function refreshLoadingBars() {
+	if (loadingRefreshInFlight) {
+		loadingRefreshPending = true
+		return
+	}
+	loadingRefreshInFlight = true
+	lastLoadingRefreshAt = Date.now()
+	try {
+		const bars: Record<string, LoadingBar> = await progress_bars_list().catch((error) => {
+			handleError(error)
+			return {}
+		})
+
+		currentLoadingBars.value = Object.values(bars)
+			.map(formatLoadingBars)
+			.filter((bar) => !IGNORED_LOADING_BAR_TYPES.has(bar?.bar_type?.type ?? ''))
+
+		const instanceIds = Array.from(
+			new Set(
+				currentLoadingBars.value
+					.map((bar) => bar.bar_type?.instance_id)
+					.filter((instanceId): instanceId is string => !!instanceId),
+			),
+		)
+		const instances = instanceIds.length
+			? await getInstances(instanceIds).catch((error) => {
+					handleError(error)
+					return []
+				})
+			: []
+		const instanceIconUrls = new Map(
+			instances.map((instance) => [instance.id, getDisplayIconUrl(instance.icon_path)]),
+		)
+		currentLoadingBarIconUrls.value = Object.fromEntries(
+			currentLoadingBars.value.map((bar) => {
+				const barIconUrl = getDisplayIconUrl(bar.bar_type?.icon)
+				const instanceIconUrl = bar.bar_type?.instance_id
+					? instanceIconUrls.get(bar.bar_type.instance_id)
+					: null
+				return [getLoadingBarKey(bar), barIconUrl ?? instanceIconUrl ?? null]
+			}),
 		)
 
-	const instanceIds = Array.from(
-		new Set(
-			currentLoadingBars.value
-				.map((bar) => bar.bar_type?.instance_id)
-				.filter((instanceId): instanceId is string => !!instanceId),
-		),
-	)
-	const instances = instanceIds.length
-		? await getInstances(instanceIds).catch((error) => {
-				handleError(error)
-				return []
-			})
-		: []
-	const instanceIconUrls = new Map(
-		instances.map((instance) => [instance.id, getDisplayIconUrl(instance.icon_path)]),
-	)
-	currentLoadingBarIconUrls.value = Object.fromEntries(
-		currentLoadingBars.value.map((bar) => {
-			const barIconUrl = getDisplayIconUrl(bar.bar_type?.icon)
-			const instanceIconUrl = bar.bar_type?.instance_id
-				? instanceIconUrls.get(bar.bar_type.instance_id)
-				: null
-			return [getLoadingBarKey(bar), barIconUrl ?? instanceIconUrl ?? null]
-		}),
-	)
+		currentLoadingBars.value.sort((a, b) => {
+			const aKey = `${a.loading_bar_uuid ?? a.id ?? ''}`
+			const bKey = `${b.loading_bar_uuid ?? b.id ?? ''}`
+			return aKey.localeCompare(bKey)
+		})
 
-	currentLoadingBars.value.sort((a, b) => {
-		const aKey = `${a.loading_bar_uuid ?? a.id ?? ''}`
-		const bKey = `${b.loading_bar_uuid ?? b.id ?? ''}`
-		return aKey.localeCompare(bKey)
-	})
+		if (isUnmounted) return
+		updateNotification()
+	} finally {
+		loadingRefreshInFlight = false
+		if (!isUnmounted && loadingRefreshPending) {
+			loadingRefreshPending = false
+			scheduleLoadingBarsRefresh()
+		}
+	}
+}
 
-	updateNotification()
+function scheduleLoadingBarsRefresh() {
+	if (isUnmounted) return
+	const elapsed = Date.now() - lastLoadingRefreshAt
+	if (!loadingRefreshInFlight && elapsed >= LOADING_REFRESH_THROTTLE_MS) {
+		if (loadingRefreshTimer !== null) {
+			clearTimeout(loadingRefreshTimer)
+			loadingRefreshTimer = null
+		}
+		void refreshLoadingBars()
+		return
+	}
+	if (loadingRefreshTimer !== null) {
+		return
+	}
+	const delay = Math.max(0, LOADING_REFRESH_THROTTLE_MS - elapsed)
+	loadingRefreshTimer = setTimeout(() => {
+		loadingRefreshTimer = null
+		void refreshLoadingBars()
+	}, delay)
 }
 
 await refreshLoadingBars()
 
-useAppEvent('loading', async () => {
-	await refreshLoadingBars()
+useAppEvent('loading', (event) => {
+	const barType = event?.event?.type ?? ''
+	if (IGNORED_LOADING_BAR_TYPES.has(barType) && currentLoadingBars.value.length === 0) {
+		return
+	}
+	scheduleLoadingBarsRefresh()
 })
 
 function openDownloadToast() {
@@ -506,6 +552,12 @@ function selectProcess(process: RunningProcess) {
 }
 
 onBeforeUnmount(() => {
+	isUnmounted = true
+	loadingRefreshPending = false
+	if (loadingRefreshTimer !== null) {
+		clearTimeout(loadingRefreshTimer)
+		loadingRefreshTimer = null
+	}
 	removeNotification()
 	dismissed.value = false
 	window.removeEventListener('offline', handleOffline)

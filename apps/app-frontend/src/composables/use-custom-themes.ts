@@ -257,11 +257,25 @@ watch(
 	{ immediate: true },
 )
 
+let quickCssApplyTimer: ReturnType<typeof setTimeout> | null = null
+let quickCssInitialized = false
+
 watch(
 	quickCss,
 	(css) => {
-		writeStorage(QUICK_CSS_KEY, css)
-		applyQuickCssStyle()
+		if (!quickCssInitialized) {
+			quickCssInitialized = true
+			applyQuickCssStyle()
+			return
+		}
+		if (quickCssApplyTimer !== null) {
+			clearTimeout(quickCssApplyTimer)
+		}
+		quickCssApplyTimer = setTimeout(() => {
+			quickCssApplyTimer = null
+			writeStorage(QUICK_CSS_KEY, css)
+			applyQuickCssStyle()
+		}, 150)
 	},
 	{ immediate: true },
 )
@@ -349,8 +363,6 @@ async function reloadOnlineThemes(urlsOverride?: string[]): Promise<void> {
 async function initCustomThemes(): Promise<void> {
 	if (initialized.value) return
 	initialized.value = true
-	applyOverrideVariables()
-	applyQuickCssStyle()
 	try {
 		await refreshLocalThemes()
 	} catch (error) {

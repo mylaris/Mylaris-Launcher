@@ -105,7 +105,13 @@ pub(crate) async fn migrate(state: &State) -> crate::Result<()> {
         catalog::set_setting(&state.pool, "game_locales_layout_version", "1")
             .await?;
     }
-    catalog::set_setting(&state.pool, "store_layout_version", "1").await?;
+    let already_v1 = catalog::setting(&state.pool, "store_layout_version")
+        .await?
+        .as_deref()
+        == Some("1");
+    if !already_v1 {
+        catalog::set_setting(&state.pool, "store_layout_version", "1").await?;
+    }
     for owner in catalog::retained_owners(&state.pool, "rollback").await? {
         if uuid::Uuid::parse_str(&owner).is_ok()
             && !filesystem::path_exists(
@@ -119,7 +125,9 @@ pub(crate) async fn migrate(state: &State) -> crate::Result<()> {
     if let Err(error) = store.remove_abandoned_staging().await {
         tracing::warn!("Abandoned staging cleanup deferred: {error}");
     }
-    if let Err(error) = store.recover_unregistered_files().await {
+    if !already_v1
+        && let Err(error) = store.recover_unregistered_files().await
+    {
         tracing::warn!("Unregistered content recovery deferred: {error}");
     }
     Ok(())
@@ -127,8 +135,9 @@ pub(crate) async fn migrate(state: &State) -> crate::Result<()> {
 
 pub(crate) async fn migrate_instance_copies(
     state: &State,
-) -> crate::Result<()> {
+) -> crate::Result<bool> {
     let store = &state.content_store;
+    let mut had_pending = false;
     for instance in
         crate::state::instances::load_instance_rows(&state.pool).await?
     {
@@ -136,6 +145,7 @@ pub(crate) async fn migrate_instance_copies(
         let files = match files {
             Ok(files) => files,
             Err(error) => {
+                had_pending = true;
                 tracing::warn!(
                     instance_id = %instance.id,
                     "Content copy migration deferred: {error}",
@@ -152,6 +162,7 @@ pub(crate) async fn migrate_instance_copies(
         if pending.is_empty() {
             continue;
         }
+        had_pending = true;
         let started = Instant::now();
         let total = pending.len();
         tracing::info!(instance_id = %instance.id, total, concurrency = COPY_CONCURRENCY, "Content copy migration started");
@@ -187,7 +198,7 @@ pub(crate) async fn migrate_instance_copies(
         tracing::info!(instance_id = %instance.id, completed, deferred, total,
 			elapsed_ms = started.elapsed().as_millis() as u64, "Content copy migration pass finished");
     }
-    Ok(())
+    Ok(had_pending)
 }
 
 async fn migrate_file_copy(

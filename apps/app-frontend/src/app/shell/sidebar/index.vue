@@ -48,6 +48,7 @@ const { showTopFade, showBottomFade, checkScrollState } = useScrollIndicator(scr
 let removeScrollbarListener: (() => void) | undefined
 let sidebarResizeObserver: ResizeObserver | undefined
 let removeWindowResizeListener: (() => void) | undefined
+let metricsRafId: number | null = null
 
 onMounted(() => {
 	if (!scrollContainer.value) return
@@ -57,8 +58,12 @@ onMounted(() => {
 	removeScrollbarListener = scrollbars.on('updated', checkScrollState)
 
 	const handleViewportMetricsChange = () => {
-		scrollbars.update(true)
-		checkScrollState()
+		if (metricsRafId !== null) return
+		metricsRafId = requestAnimationFrame(() => {
+			metricsRafId = null
+			scrollbars.update(true)
+			checkScrollState()
+		})
 	}
 
 	window.addEventListener('resize', handleViewportMetricsChange)
@@ -76,10 +81,14 @@ onMounted(() => {
 		}
 	}
 
-	requestAnimationFrame(handleViewportMetricsChange)
+	handleViewportMetricsChange()
 })
 
 onScopeDispose(() => {
+	if (metricsRafId !== null) {
+		cancelAnimationFrame(metricsRafId)
+		metricsRafId = null
+	}
 	removeScrollbarListener?.()
 	removeWindowResizeListener?.()
 	sidebarResizeObserver?.disconnect()

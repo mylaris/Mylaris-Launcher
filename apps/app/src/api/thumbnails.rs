@@ -9,7 +9,7 @@ use tokio::sync::Semaphore;
 
 use super::Result;
 
-static THUMBNAIL_WORKER: Semaphore = Semaphore::const_new(1);
+static THUMBNAIL_WORKER: Semaphore = Semaphore::const_new(3);
 static GENERATED_THUMBNAILS: AtomicUsize = AtomicUsize::new(0);
 const CACHE_LIMIT: u64 = 128 * 1024 * 1024;
 
@@ -34,28 +34,35 @@ pub async fn get_image_thumbnail<R: Runtime>(
         .directories
         .caches_dir()
         .join("thumbnails-v1");
+    let clamped_size = size.clamp(32, 512);
+    let metadata = tokio::fs::metadata(&path).await?;
+    let target = thumbnail_cache_path(&path, &metadata, &cache, clamped_size);
+    if tokio::fs::try_exists(&target).await.unwrap_or(false) {
+        return Ok(super::utils::tauri_convert_file_src(&target)?.to_string());
+    }
     let permit = THUMBNAIL_WORKER
         .acquire()
         .await
         .map_err(std::io::Error::other)?;
     let thumbnail = tauri::async_runtime::spawn_blocking(move || {
         let _permit = permit;
-        create_thumbnail(&path, &cache, size.clamp(32, 512))
+        create_thumbnail(&path, &cache, &target, clamped_size)
     })
     .await
     .map_err(std::io::Error::other)??;
     Ok(super::utils::tauri_convert_file_src(&thumbnail)?.to_string())
 }
 
-fn create_thumbnail(
+fn thumbnail_cache_path(
     path: &Path,
+    metadata: &std::fs::Metadata,
     cache: &Path,
     size: u32,
-) -> std::io::Result<PathBuf> {
-    let metadata = std::fs::metadata(path)?;
+) -> PathBuf {
     let modified = metadata
-        .modified()?
-        .duration_since(UNIX_EPOCH)
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
         .unwrap_or_default();
     let mut hash = Sha256::new();
     hash.update(path.as_os_str().as_encoded_bytes());
@@ -67,9 +74,17 @@ fn create_thumbnail(
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect();
-    let target = cache.join(format!("{hash}.png"));
+    cache.join(format!("{hash}.png"))
+}
+
+fn create_thumbnail(
+    path: &Path,
+    cache: &Path,
+    target: &Path,
+    size: u32,
+) -> std::io::Result<PathBuf> {
     if target.is_file() {
-        return Ok(target);
+        return Ok(target.to_path_buf());
     }
     std::fs::create_dir_all(cache)?;
     let image = image::ImageReader::open(path)?
@@ -82,15 +97,15 @@ fn create_thumbnail(
     thumbnail
         .save_with_format(&temporary, image::ImageFormat::Png)
         .map_err(std::io::Error::other)?;
-    std::fs::rename(&temporary, &target)?;
+    std::fs::rename(&temporary, target)?;
     if GENERATED_THUMBNAILS
         .fetch_add(1, Ordering::Relaxed)
         .is_multiple_of(32)
-        && let Err(error) = prune_cache(cache, &target)
+        && let Err(error) = prune_cache(cache, target)
     {
         tracing::warn!(%error, "Could not prune thumbnail cache");
     }
-    Ok(target)
+    Ok(target.to_path_buf())
 }
 
 fn prune_cache(cache: &Path, current: &Path) -> std::io::Result<()> {

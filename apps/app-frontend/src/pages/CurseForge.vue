@@ -386,13 +386,6 @@ const CF_LOADER_MAP: Record<string, number> = {
 	neoforge: 6,
 }
 
-const CF_LOADER_SLUG_BY_ID: Record<number, 'forge' | 'fabric' | 'quilt' | 'neoforge'> = {
-	1: 'forge',
-	4: 'fabric',
-	5: 'quilt',
-	6: 'neoforge',
-}
-
 function normalizeType(param: unknown): CfProjectType {
 	const value = String(param ?? '')
 	if (value === 'mod' || value === 'resourcepack' || value === 'shader') return value
@@ -848,51 +841,8 @@ watch(
 	{ deep: true },
 )
 
-function arraysEqual(a: readonly string[], b: readonly string[]): boolean {
-	return a.length === b.length && a.every((item, idx) => item === b[idx])
-}
-
-function applyInstanceDefaults(instanceId: string, triggerRefreshIfChanged = true) {
-	if (!instanceId || instanceId === NEW_INSTANCE_OPTION) return
-	const inst = instances.value.find((item) => item.id === instanceId)
-	if (!inst) return
-
-	let changed = false
-	let nextFilters = [...selectedFilters.value]
-
-	if (inst.game_version && !arraysEqual(selectedGameVersions.value, [inst.game_version])) {
-		nextFilters = nextFilters.filter((f) => f.type !== 'game_version')
-		nextFilters.push({ type: 'game_version', option: inst.game_version, negative: false })
-		changed = true
-	}
-
-	const mappedLoaderId = CF_LOADER_MAP[inst.loader.toLowerCase()] ?? 0
-	const targetLoaderSlug = CF_LOADER_SLUG_BY_ID[mappedLoaderId]
-	if (currentType.value === 'mod' || currentType.value === 'modpack') {
-		const currentSlugs = selectedFilters.value
-			.filter((f) => f.type === 'loader')
-			.map((f) => f.option)
-		const expectedSlugs = targetLoaderSlug ? [targetLoaderSlug] : []
-		if (!arraysEqual(currentSlugs, expectedSlugs)) {
-			nextFilters = nextFilters.filter((f) => f.type !== 'loader')
-			if (targetLoaderSlug) {
-				nextFilters.push({ type: 'loader', option: targetLoaderSlug, negative: false })
-			}
-			changed = true
-		}
-	}
-
-	if (changed) {
-		updateFiltersQuietly(() => nextFilters)
-		if (triggerRefreshIfChanged && keyStatus.value.configured) {
-			triggerNewSearch()
-		}
-	}
-}
-
 function handleTargetInstanceChange(nextInstanceId: string) {
 	selectedInstanceId.value = nextInstanceId
-	applyInstanceDefaults(nextInstanceId, true)
 }
 
 function handleSortChange(nextSortField: number) {
@@ -950,7 +900,6 @@ async function refreshInstancesList(preferredId?: string) {
 async function loadKeyStatusAndInstances() {
 	try {
 		const [status] = await Promise.all([cfGetApiKeyStatus(), refreshInstancesList()])
-		applyInstanceDefaults(selectedInstanceId.value, false)
 		keyStatus.value = status
 		showKeySettings.value = !status.configured
 		if (!status.configured) {
@@ -1500,8 +1449,8 @@ async function installModProject(mod: CfMod, specificFileId?: number) {
 				addNotification({
 					title: m.value.notifPackInstalledTitle,
 					text: isRu.value
-						? `Создан инстанс "${res.instanceName}" (файлов: ${res.installedFiles})${extra}.`
-						: `Created "${res.instanceName}" with ${res.installedFiles} file(s)${extra}.`,
+						? `Создан инстанс "${res.instanceName}" (файлов: ${res.installedFiles})${extra}. Привязка к CurseForge для обновлений настроена автоматически.`
+						: `Created "${res.instanceName}" with ${res.installedFiles} file(s)${extra}. Linked to CurseForge for future one-click updates.`,
 					type: 'success',
 				})
 				if (router.currentRoute.value.path.startsWith('/curseforge')) {

@@ -545,6 +545,12 @@ fn main() {
                         "cf_install_mod_to_new_instance",
                         "cf_create_desktop_shortcut",
                         "cf_claim_blocked_from_downloads",
+                        "cf_get_instance_link",
+                        "cf_link_instance",
+                        "cf_unlink_instance",
+                        "cf_resolve_modpack_ref",
+                        "cf_check_modpack_update",
+                        "cf_update_modpack",
                     ])
                     .default_permission(
                         DefaultPermissionRule::AllowAllCommands,

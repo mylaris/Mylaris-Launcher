@@ -3,8 +3,9 @@ use std::sync::Arc;
 use tauri::{Emitter, Runtime};
 use theseus::curseforge::{
     self, CfBlockedFile, CfCategory, CfClaimDownloadsResult, CfFilesResponse,
-    CfInstallModResult, CfInstallModpackResult, CfKeyStatus, CfMod,
-    CfProgressCallback, CfSearchParams, CfSearchResponse,
+    CfInstallModResult, CfInstallModpackResult, CfInstanceLink, CfKeyStatus,
+    CfMod, CfModpackUpdateInfo, CfProgressCallback, CfResolvedModpackRef,
+    CfSearchParams, CfSearchResponse, CfUpdateModpackResult,
 };
 
 use crate::api::Result;
@@ -24,6 +25,12 @@ pub fn init<R: Runtime>() -> tauri::plugin::TauriPlugin<R> {
             cf_install_mod_to_new_instance,
             cf_create_desktop_shortcut,
             cf_claim_blocked_from_downloads,
+            cf_get_instance_link,
+            cf_link_instance,
+            cf_unlink_instance,
+            cf_resolve_modpack_ref,
+            cf_check_modpack_update,
+            cf_update_modpack,
         ])
         .build()
 }
@@ -142,4 +149,56 @@ pub async fn cf_claim_blocked_from_downloads(
     pending: Vec<CfBlockedFile>,
 ) -> Result<CfClaimDownloadsResult> {
     Ok(curseforge::claim_blocked_from_downloads(&instance_id, pending).await?)
+}
+
+#[tauri::command]
+pub async fn cf_get_instance_link(
+    instance_id: String,
+) -> Result<Option<CfInstanceLink>> {
+    Ok(curseforge::get_instance_link(&instance_id).await?)
+}
+
+#[tauri::command]
+pub async fn cf_link_instance(
+    instance_id: String,
+    mod_id: u64,
+    file_id: Option<u64>,
+) -> Result<CfInstanceLink> {
+    Ok(curseforge::link_instance(&instance_id, mod_id, file_id).await?)
+}
+
+#[tauri::command]
+pub async fn cf_unlink_instance(instance_id: String) -> Result<()> {
+    Ok(curseforge::unlink_instance(&instance_id).await?)
+}
+
+#[tauri::command]
+pub async fn cf_resolve_modpack_ref(
+    reference: String,
+) -> Result<CfResolvedModpackRef> {
+    Ok(curseforge::resolve_modpack_ref(&reference).await?)
+}
+
+#[tauri::command]
+pub async fn cf_check_modpack_update(
+    instance_id: String,
+) -> Result<CfModpackUpdateInfo> {
+    Ok(curseforge::check_modpack_update(&instance_id).await?)
+}
+
+#[tauri::command]
+pub async fn cf_update_modpack<R: Runtime>(
+    app: tauri::AppHandle<R>,
+    instance_id: String,
+    target_file_id: u64,
+) -> Result<CfUpdateModpackResult> {
+    let cb: CfProgressCallback = Arc::new(move |event| {
+        let _ = app.emit("curseforge-install-progress", event);
+    });
+    Ok(curseforge::update_linked_modpack_with_progress(
+        &instance_id,
+        target_file_id,
+        Some(cb),
+    )
+    .await?)
 }

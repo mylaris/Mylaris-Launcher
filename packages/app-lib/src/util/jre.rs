@@ -274,12 +274,17 @@ pub async fn check_java_at_filepath(path: &Path) -> crate::Result<JavaVersion> {
     let (_temp, file_path) =
         get_resource_file!(env "JAVA_JARS_DIR" / "theseus.jar")?;
 
-    let output = Command::new(&java)
-        .arg("-cp")
+    let mut cmd = Command::new(&java);
+    cmd.arg("-cp")
         .arg(file_path)
         .arg("com.modrinth.theseus.JavaInfo")
-        .env_remove("_JAVA_OPTIONS")
-        .output()?;
+        .env_remove("_JAVA_OPTIONS");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    let output = cmd.output()?;
 
     let stdout = String::from_utf8_lossy(&output.stdout);
 

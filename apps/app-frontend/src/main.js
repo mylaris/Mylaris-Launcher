@@ -22,7 +22,16 @@ focusManager.setEventListener((setFocused) => {
 	return () => void unlisten.then((stop) => stop())
 })
 
-app.use(VueQueryPlugin)
+app.use(VueQueryPlugin, {
+	queryClientConfig: {
+		defaultOptions: {
+			queries: {
+				staleTime: 30_000,
+				refetchOnWindowFocus: false,
+			},
+		},
+	},
+})
 app.use(router)
 if (import.meta.env.DEV) {
 	void traceStartupStep('Initial router readiness', () => router.isReady()).catch(() => {})

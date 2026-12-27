@@ -16,14 +16,14 @@ import {
 	useVIntl,
 } from '@modrinth/ui'
 import dayjs from 'dayjs'
-import { computed, onMounted, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 
 import { useAppEvent } from '@/composables/use-app-event'
 import { handleSevereError } from '@/composables/use-error.js'
+import { useRunningProcesses } from '@/composables/use-running-processes'
 import { install_existing_instance, install_pack_to_existing_instance } from '@/helpers/install'
 import { getInstanceIconUrl, kill, run } from '@/helpers/instance'
-import { get_by_instance_id } from '@/helpers/process'
 import { showInstanceInFolder } from '@/helpers/utils.js'
 
 const { handleError } = injectNotificationManager()
@@ -57,7 +57,15 @@ const props = defineProps({
 	},
 })
 
-const playing = ref(false)
+const { runningInstanceIds } = useRunningProcesses()
+const stoppedOptimistically = ref(false)
+const runningInBackend = computed(() => runningInstanceIds.value.has(props.instance.id))
+watch(runningInBackend, (running) => {
+	if (!running) {
+		stoppedOptimistically.value = false
+	}
+})
+const playing = computed(() => !stoppedOptimistically.value && runningInBackend.value)
 const loading = ref(false)
 const modLoading = computed(
 	() =>
@@ -74,12 +82,6 @@ const seeInstance = async () => {
 	await router.push(`/instance/${encodeURIComponent(props.instance.id)}`)
 }
 
-const checkProcess = async () => {
-	const runningProcesses = await get_by_instance_id(props.instance.id).catch(handleError)
-
-	playing.value = runningProcesses.length > 0
-}
-
 const play = async (e) => {
 	e?.stopPropagation()
 	if (props.instance.launch_blocked || installing.value || modLoading.value) return
@@ -92,9 +94,12 @@ const play = async (e) => {
 
 const stop = async (e) => {
 	e?.stopPropagation()
-	playing.value = false
+	stoppedOptimistically.value = true
 
-	await kill(props.instance.id).catch(handleError)
+	await kill(props.instance.id).catch((err) => {
+		stoppedOptimistically.value = false
+		handleError(err)
+	})
 }
 
 const repair = async (e) => {
@@ -143,14 +148,10 @@ const currentEvent = ref(null)
 useAppEvent('process', (e) => {
 	if (e.instance_id === props.instance.id) {
 		currentEvent.value = e.event
-		if (e.event === 'finished') {
-			playing.value = false
+		if (e.event === 'launched' || e.event === 'finished') {
+			stoppedOptimistically.value = false
 		}
 	}
-})
-
-onMounted(() => {
-	checkProcess()
 })
 </script>
 
@@ -159,7 +160,6 @@ onMounted(() => {
 		<div
 			class="card-shadow grid grid-cols-[auto_1fr_auto] bg-bg-raised rounded-xl p-3 pl-4 gap-2 cursor-pointer hover:brightness-90 transition-all"
 			@click="seeInstance"
-			@mouseenter="checkProcess"
 		>
 			<Avatar
 				size="48px"
@@ -178,7 +178,6 @@ onMounted(() => {
 					type="colored"
 					color="red"
 					:label="formatMessage(messages.stop)"
-					@mouseenter="checkProcess"
 					@click="(e) => stop(e)"
 				>
 					<StopCircleIcon />
@@ -198,7 +197,6 @@ onMounted(() => {
 					:color="first ? 'brand' : undefined"
 					:label="formatMessage(messages.play)"
 					@click="(e) => play(e)"
-					@mouseenter="checkProcess"
 				>
 					<!-- Translate for optical centering -->
 					<PlayIcon class="translate-x-[1px]" />
@@ -223,7 +221,6 @@ onMounted(() => {
 		<div
 			class="button-base bg-bg-raised p-4 rounded-xl flex gap-3 group"
 			@click="seeInstance"
-			@mouseenter="checkProcess"
 		>
 			<div class="relative flex items-center justify-center">
 				<Avatar
@@ -245,7 +242,6 @@ onMounted(() => {
 						:class="{ 'scale-100 opacity-100': playing }"
 						class="transition-all scale-75 origin-bottom opacity-0 card-shadow"
 						@click="(e) => stop(e)"
-						@mouseenter="checkProcess"
 					>
 						<StopCircleIcon />
 					</IconButton>
@@ -276,7 +272,6 @@ onMounted(() => {
 						:label="formatMessage(messages.play)"
 						class="transition-all scale-75 group-hover:scale-100 group-focus-within:scale-100 origin-bottom opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 card-shadow"
 						@click="(e) => play(e)"
-						@mouseenter="checkProcess"
 					>
 						<PlayIcon class="translate-x-[2px]" />
 					</IconButton>

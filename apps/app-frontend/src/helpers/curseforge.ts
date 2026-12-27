@@ -148,6 +148,56 @@ export interface CfClaimDownloadsResult {
 	remainingCount: number
 }
 
+export interface CfInstanceLink {
+	modId: number
+	fileId: number
+	modName: string
+	modSlug: string
+	websiteUrl?: string | null
+	logoUrl?: string | null
+	fileDisplayName: string
+	fileName: string
+	fileDate?: string | null
+	linkedAt: string
+	managedFiles: string[]
+}
+
+export interface CfResolvedModpackRef {
+	modInfo: CfMod
+	suggestedFileId?: number | null
+}
+
+export interface CfModpackUpdateInfo {
+	link: CfInstanceLink
+	updateAvailable: boolean
+	latestFile?: CfFile | null
+	availableFiles: CfFile[]
+	newerCount: number
+}
+
+export interface CfUpdateModpackResult {
+	instanceId: string
+	instanceName: string
+	installedFiles: number
+	skippedFiles: number
+	removedFiles: number
+	blockedFiles: CfBlockedFile[]
+	mirroredFromModrinth: number
+	link: CfInstanceLink
+}
+
+export interface CfInstallProgressEvent {
+	jobId: string
+	title: string
+	iconUrl?: string | null
+	instanceId?: string | null
+	stage: string
+	current: number
+	total: number
+	progress: number
+	error?: string | null
+}
+
 export async function cfGetApiKeyStatus(): Promise<CfKeyStatus> {
 	return await invoke('plugin:curseforge|cf_get_api_key_status')
 }
@@ -233,5 +283,43 @@ export async function cfClaimBlockedFromDownloads(
 	return await invoke('plugin:curseforge|cf_claim_blocked_from_downloads', {
 		instanceId,
 		pending,
+	})
+}
+
+export async function cfGetInstanceLink(instanceId: string): Promise<CfInstanceLink | null> {
+	return await invoke('plugin:curseforge|cf_get_instance_link', { instanceId })
+}
+
+export async function cfLinkInstance(
+	instanceId: string,
+	modId: number,
+	fileId?: number | null,
+): Promise<CfInstanceLink> {
+	return await invoke('plugin:curseforge|cf_link_instance', {
+		instanceId,
+		modId,
+		fileId: fileId ?? null,
+	})
+}
+
+export async function cfUnlinkInstance(instanceId: string): Promise<void> {
+	return await invoke('plugin:curseforge|cf_unlink_instance', { instanceId })
+}
+
+export async function cfResolveModpackRef(reference: string): Promise<CfResolvedModpackRef> {
+	return await invoke('plugin:curseforge|cf_resolve_modpack_ref', { reference })
+}
+
+export async function cfCheckModpackUpdate(instanceId: string): Promise<CfModpackUpdateInfo> {
+	return await invoke('plugin:curseforge|cf_check_modpack_update', { instanceId })
+}
+
+export async function cfUpdateModpack(
+	instanceId: string,
+	targetFileId: number,
+): Promise<CfUpdateModpackResult> {
+	return await invoke('plugin:curseforge|cf_update_modpack', {
+		instanceId,
+		targetFileId,
 	})
 }

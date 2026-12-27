@@ -1121,20 +1121,17 @@ pub async fn launch_minecraft(
 
     let env_args = Vec::from(env_args);
 
-    // Check if instance has a running process, and reject running the command if it does
-    if crate::state::instance_has_running_process(&instance.id, state).await? {
-        bail!(ErrorKind::LauncherError(format!(
-            "instance {} is already running",
-            instance.id
-        )));
-    }
+    let already_running =
+        crate::state::instance_has_running_process(&instance.id, state).await?;
 
-    if let Some(path) = download::missing_runtime_file(
-        state,
-        &version_info,
-        &java_version.architecture,
-        minecraft_updated,
-    )? {
+    if !already_running
+        && let Some(path) = download::missing_runtime_file(
+            state,
+            &version_info,
+            &java_version.architecture,
+            minecraft_updated,
+        )?
+    {
         tracing::info!(instance_id = %instance.id, path = %path.display(), "Restoring missing Minecraft runtime files before launch");
         drop(runtime_lease);
         let job = crate::install::install_existing_instance(
@@ -1288,16 +1285,14 @@ pub async fn launch_minecraft(
     .await?;
     let _store_lock = state.content_store.files_lock.lock().await;
     let _store_lease = state.content_store.lease().await;
-    state
-        .content_store
-        .recover(Some(&instance.id))
-        .await
-        .context("recovering interrupted content changes")?;
-    if crate::state::instance_has_running_process(&instance.id, state).await? {
-        bail!(ErrorKind::LauncherError(format!(
-            "instance {} is already running",
-            instance.id
-        )));
+    let already_running =
+        crate::state::instance_has_running_process(&instance.id, state).await?;
+    if !already_running {
+        state
+            .content_store
+            .recover(Some(&instance.id))
+            .await
+            .context("recovering interrupted content changes")?;
     }
 
     let sandboxed = sandbox::should_sandbox(
