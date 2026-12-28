@@ -170,6 +170,7 @@ import type { Labrinth, SharedInstances } from '@modrinth/api-client'
 import {
 	CurseForgeIcon,
 	DownloadIcon,
+	LinkIcon,
 	MoreVerticalIcon,
 	PackageIcon,
 	PlayIcon,

@@ -58,7 +58,7 @@
 </template>
 
 <script setup lang="ts">
-import { ChevronDownIcon, LogInIcon, PlusIcon, SpinnerIcon, XIcon } from '@modrinth/assets'
+import { ChevronDownIcon, DownloadIcon, LogInIcon, PlusIcon, SpinnerIcon, XIcon } from '@modrinth/assets'
 import {
 	Avatar,
 	Button,
