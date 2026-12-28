@@ -961,7 +961,8 @@ async fn import_minecraft_accounts(
                  username = excluded.username,
                  access_token = excluded.access_token,
                  refresh_token = excluded.refresh_token,
-                 expires = excluded.expires",
+                 expires = excluded.expires
+             WHERE excluded.expires > main.minecraft_users.expires",
         )
         .execute(&mut *conn)
         .await?;

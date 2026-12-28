@@ -503,7 +503,10 @@ impl Credentials {
             }
             Err(err) => {
                 if err
-                    .downcast_ref::<MinecraftAuthenticationError>()
+                    .chain()
+                    .find_map(|cause| {
+                        cause.downcast_ref::<MinecraftAuthenticationError>()
+                    })
                     .is_some_and(MinecraftAuthenticationError::is_transient)
                 {
                     state.transient_failure_at = Some(Instant::now());
@@ -715,12 +718,17 @@ impl Credentials {
             match res {
                 Ok(_) => Ok(Some(creds)),
                 Err(err) => {
-                    let auth_error =
-                        err.downcast_ref::<MinecraftAuthenticationError>();
+                    let auth_error = err.chain().find_map(|cause| {
+                        cause.downcast_ref::<MinecraftAuthenticationError>()
+                    });
 
                     if auth_error
                         .is_some_and(MinecraftAuthenticationError::is_transient)
                     {
+                        tracing::warn!(
+                            "Transient Minecraft auth refresh error for {}, using cached credentials: {err}",
+                            creds.offline_profile.id
+                        );
                         return Ok(Some(creds));
                     }
 
