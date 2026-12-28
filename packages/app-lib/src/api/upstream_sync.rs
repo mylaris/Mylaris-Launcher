@@ -102,15 +102,24 @@ fn lock_file_path() -> crate::Result<PathBuf> {
     Ok(app_data_dir()?.join(LOCK_FILE_NAME))
 }
 
+fn is_workspace_root(dir: &Path) -> bool {
+    dir.join("scripts")
+        .join("sync-modrinth-update.ps1")
+        .is_file()
+        && dir.join("code").join(".git").exists()
+}
+
 fn find_workspace_root() -> Option<PathBuf> {
+    if let Some(configured) = std::env::var_os("MYLARIS_WORKSPACE_DIR") {
+        let path = PathBuf::from(configured);
+        if is_workspace_root(&path) {
+            return Some(path);
+        }
+    }
+
     if let Ok(exe) = std::env::current_exe() {
         for ancestor in exe.ancestors() {
-            if ancestor
-                .join("scripts")
-                .join("sync-modrinth-update.ps1")
-                .is_file()
-                && ancestor.join("code").join(".git").exists()
-            {
+            if is_workspace_root(ancestor) {
                 return Some(ancestor.to_path_buf());
             }
         }
@@ -118,12 +127,7 @@ fn find_workspace_root() -> Option<PathBuf> {
 
     if let Ok(cwd) = std::env::current_dir() {
         for ancestor in cwd.ancestors() {
-            if ancestor
-                .join("scripts")
-                .join("sync-modrinth-update.ps1")
-                .is_file()
-                && ancestor.join("code").join(".git").exists()
-            {
+            if is_workspace_root(ancestor) {
                 return Some(ancestor.to_path_buf());
             }
         }

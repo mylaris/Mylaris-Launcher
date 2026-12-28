@@ -101,3 +101,69 @@ apps/frontend/src/public/robots.txt
 
 packages/tooling-config/script-utils/import-sort.js
 references/
+
+# Mylaris Launcher & Open-Source Hygiene
+# Secrets, credentials & runtime config
+.env.*local
+.env.secret
+.env.production.local
+.env.development.local
+*.secret
+*.key
+*.pem
+*.p12
+*.pfx
+*.jks
+*.keystore
+secrets.json
+mylaris_config.json
+modrinth_update_sync.json
+modrinth_update_sync.log
+original_instance_sync.json
+
+# Local databases & logs
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.sqlite-wal
+*.sqlite-shm
+*.log
+*.tmp
+*.bak
+*.orig
+*.swp
+*~
+
+# Mylaris local toolchain & sync worktrees
+.cargo/rc.exe
+.cargo/rc.pdb
+.cargo/config.local.toml
+.sync-worktree/
+.sync-target/
+pending/
+
+# Windows / native debug & installer artifacts
+*.pdb
+*.ilk
+*.exp
+*.msi
+*.exe
+Desktop.ini
+ehthumbs.db
+*.lnk
+
+# Local AI tools, IDE & build/test caches
+.cursor/
+.windsurf/
+.gemini/
+.codex/
+.aider*
+.mcp.json
+*.code-workspace
+.vite/
+.eslintcache
+*.tsbuildinfo
+playwright-report/
+test-results/
