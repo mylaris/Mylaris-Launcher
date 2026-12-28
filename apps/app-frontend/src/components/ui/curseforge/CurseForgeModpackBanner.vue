@@ -126,7 +126,7 @@
 				</span>
 				<span
 					v-else-if="updateInfo && !updateInfo.updateAvailable"
-					class="text-xs text-green font-medium shrink-0"
+					class="text-xs text-brand font-medium shrink-0"
 				>
 					{{ m.upToDateStatus }}
 				</span>

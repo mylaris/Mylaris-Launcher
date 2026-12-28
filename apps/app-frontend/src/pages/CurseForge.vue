@@ -1215,9 +1215,7 @@ onBeforeUnmount(() => {
 
 function switchType(type: CfProjectType) {
 	const queryInstance =
-		selectedInstanceId.value && selectedInstanceId.value !== NEW_INSTANCE_OPTION
-			? selectedInstanceId.value
-			: undefined
+		typeof route.query.i === 'string' && route.query.i ? route.query.i : undefined
 	void router.push({
 		path: `/curseforge/${type}`,
 		query: queryInstance ? { i: queryInstance } : undefined,
@@ -1232,9 +1230,7 @@ function handleSourceTabClick(index: number) {
 
 function switchToModrinth() {
 	const queryInstance =
-		selectedInstanceId.value && selectedInstanceId.value !== NEW_INSTANCE_OPTION
-			? selectedInstanceId.value
-			: undefined
+		typeof route.query.i === 'string' && route.query.i ? route.query.i : undefined
 	void router.push({
 		path: `/browse/${currentType.value}`,
 		query: queryInstance ? { i: queryInstance } : undefined,

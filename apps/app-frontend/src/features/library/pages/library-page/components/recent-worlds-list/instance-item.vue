@@ -251,7 +251,7 @@ function handleKeydown(event: KeyboardEvent) {
 						"
 						:disabled="playDisabled"
 						type="colored"
-						color="green"
+						color="brand"
 						size="lg"
 						@click="play"
 					>
