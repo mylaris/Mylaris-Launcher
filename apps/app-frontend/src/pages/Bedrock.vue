@@ -3,11 +3,20 @@ import {
 	CubeIcon,
 	ExternalIcon,
 	FolderOpenIcon,
-	InfoIcon,
+	MoreVerticalIcon,
 	PlayIcon,
 	RefreshCwIcon,
 } from '@modrinth/assets'
-import { Admonition, Button, injectNotificationManager } from '@modrinth/ui'
+import {
+	Admonition,
+	Button,
+	type ButtonMenuOption,
+	IconButton,
+	injectNotificationManager,
+	PageHeader,
+	PageHeaderActions,
+	TeleportOverflowMenu,
+} from '@modrinth/ui'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 
 import {
@@ -146,12 +155,32 @@ function getStatusLabel(item: BedrockInstallation): string {
 
 function getStatusClasses(item: BedrockInstallation): string {
 	if (item.isRunning) {
-		return 'bg-[--color-green-highlight] text-[--color-green] border-[--color-green]/30'
+		return 'bg-green/15 text-green'
 	}
 	if (item.installed) {
-		return 'bg-[--color-brand-highlight] text-[--color-brand] border-[--color-brand]/30'
+		return 'bg-brand-highlight text-brand'
 	}
-	return 'bg-button-bg text-secondary border-transparent'
+	return 'bg-surface-4 text-secondary'
+}
+
+function getCardMenuOptions(item: BedrockInstallation): ButtonMenuOption[] {
+	const options: ButtonMenuOption[] = [
+		{
+			id: 'open-data-dir',
+			label: copy.value.openDataDir,
+			icon: FolderOpenIcon,
+			disabled: !item.dataDirExists || !status.value?.supported || openingDirEdition.value === item.edition,
+			action: () => void handleOpenDataDir(item),
+		},
+		{
+			id: 'open-store',
+			label: copy.value.openStore,
+			icon: ExternalIcon,
+			disabled: !status.value?.supported || openingStoreEdition.value === item.edition,
+			action: () => void handleOpenStore(item),
+		},
+	]
+	return options
 }
 
 async function fetchStatus(manual = false) {
@@ -259,35 +288,34 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-	<div class="p-6 max-w-5xl mx-auto flex flex-col gap-5">
-		<div class="flex flex-wrap items-start justify-between gap-4">
-			<div class="flex items-center gap-3 min-w-0">
+	<div class="p-6 max-w-5xl mx-auto flex flex-col gap-6">
+		<PageHeader :title="copy.title" :summary="copy.subtitle">
+			<template #leading>
 				<div
-					class="flex items-center justify-center size-11 rounded-xl bg-[--color-brand-highlight] text-[--color-brand] shrink-0"
+					class="flex items-center justify-center size-12 rounded-xl bg-surface-4 text-contrast shrink-0"
 				>
 					<CubeIcon class="size-6" aria-hidden="true" />
 				</div>
-				<div class="min-w-0">
-					<h1 class="m-0 text-2xl font-bold text-contrast leading-tight">
-						{{ copy.title }}
-					</h1>
-					<p class="m-0 mt-1 text-sm text-secondary">
-						{{ copy.subtitle }}
-					</p>
-				</div>
-			</div>
+			</template>
 
-			<Button
-				size="sm"
-				type="outlined"
-				:loading="isRefreshing"
-				:disabled="isLoading"
-				@click="fetchStatus(true)"
-			>
-				<RefreshCwIcon class="size-4" aria-hidden="true" />
-				{{ copy.refresh }}
-			</Button>
-		</div>
+			<template #actions>
+				<PageHeaderActions>
+					<IconButton
+						v-tooltip="copy.refresh"
+						type="quiet"
+						size="lg"
+						:label="copy.refresh"
+						:disabled="isLoading || isRefreshing"
+						@click="fetchStatus(true)"
+					>
+						<RefreshCwIcon
+							:class="isRefreshing ? 'animate-spin' : ''"
+							aria-hidden="true"
+						/>
+					</IconButton>
+				</PageHeaderActions>
+			</template>
+		</PageHeader>
 
 		<Admonition v-if="loadError" type="critical" :header="copy.loadErrorTitle">
 			{{ loadError }}
@@ -305,12 +333,11 @@ onBeforeUnmount(() => {
 			<div
 				v-for="idx in 2"
 				:key="idx"
-				class="rounded-2xl bg-bg-raised border border-button-bg p-5 flex flex-col gap-4 animate-pulse"
+				class="rounded-2xl bg-bg-raised border border-solid border-surface-5 p-5 flex flex-col gap-4 animate-pulse"
 			>
-				<div class="h-6 w-48 rounded-lg bg-button-bg" />
-				<div class="h-4 w-72 rounded-lg bg-button-bg" />
-				<div class="h-12 w-full rounded-xl bg-button-bg" />
-				<div class="h-9 w-32 rounded-lg bg-button-bg" />
+				<div class="h-6 w-48 rounded-lg bg-surface-4" />
+				<div class="h-4 w-72 rounded-lg bg-surface-4" />
+				<div class="h-9 w-32 rounded-lg bg-surface-4" />
 			</div>
 		</div>
 
@@ -318,12 +345,12 @@ onBeforeUnmount(() => {
 			<div
 				v-for="item in status.installations"
 				:key="item.edition"
-				class="rounded-2xl bg-bg-raised border border-button-bg p-5 flex flex-col justify-between gap-5"
+				class="rounded-2xl bg-bg-raised border border-solid border-surface-5 p-5 flex flex-col justify-between gap-5"
 			>
-				<div class="flex flex-col gap-4">
+				<div class="flex flex-col gap-3">
 					<div class="flex items-start justify-between gap-3">
 						<div class="min-w-0">
-							<h2 class="m-0 text-lg font-bold text-contrast leading-snug">
+							<h2 class="m-0 text-lg font-semibold text-contrast leading-snug">
 								{{ getEditionName(item.edition) }}
 							</h2>
 							<p class="m-0 mt-1 text-sm text-secondary">
@@ -331,45 +358,25 @@ onBeforeUnmount(() => {
 							</p>
 						</div>
 
-						<div class="flex flex-wrap items-center justify-end gap-1.5 shrink-0">
-							<span
-								class="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold border whitespace-nowrap"
-								:class="getStatusClasses(item)"
-							>
-								{{ getStatusLabel(item) }}
-							</span>
-						</div>
+						<span
+							class="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium whitespace-nowrap shrink-0"
+							:class="getStatusClasses(item)"
+						>
+							{{ getStatusLabel(item) }}
+						</span>
 					</div>
 
-					<div class="rounded-xl bg-bg border border-button-bg p-3 flex flex-col gap-2 text-xs">
-						<div v-if="item.installed && item.version" class="flex items-center justify-between gap-3">
-							<span class="text-secondary shrink-0">{{ copy.versionLabel }}</span>
-							<span class="font-mono font-semibold text-contrast truncate">
-								v{{ item.version }}
-							</span>
-						</div>
-
-						<div class="flex items-start justify-between gap-3">
-							<span class="text-secondary shrink-0">{{ copy.packageLabel }}</span>
-							<span class="font-mono text-secondary text-right break-all">
-								{{ item.packageFamilyName }}
-							</span>
-						</div>
-
-						<div v-if="item.dataDir" class="flex flex-col gap-1 pt-1 border-t border-button-bg">
-							<span class="text-secondary">{{ copy.dataDirLabel }}</span>
-							<span
-								class="font-mono text-contrast break-all"
-								:class="{ 'text-secondary': !item.dataDirExists }"
-							>
-								{{ item.dataDirExists ? item.dataDir : copy.dataDirMissing }}
-							</span>
-						</div>
+					<div
+						v-if="item.installed && item.version"
+						class="text-xs text-secondary flex items-center gap-1.5"
+					>
+						<span>{{ copy.versionLabel }}:</span>
+						<span class="font-medium text-contrast">v{{ item.version }}</span>
 					</div>
 				</div>
 
 				<div class="flex flex-col gap-2">
-					<div v-if="item.installed" class="flex flex-wrap items-center gap-2">
+					<div v-if="item.installed" class="flex items-center gap-2">
 						<Button
 							type="colored"
 							color="brand"
@@ -387,19 +394,28 @@ onBeforeUnmount(() => {
 							<span v-else>{{ copy.play }}</span>
 						</Button>
 
-						<Button
-							type="outlined"
-							:loading="openingDirEdition === item.edition"
-							:disabled="!item.dataDirExists || !status.supported"
+						<IconButton
+							v-tooltip="copy.openDataDir"
+							type="quiet"
+							:label="copy.openDataDir"
+							:disabled="!item.dataDirExists || !status.supported || openingDirEdition === item.edition"
 							@click="handleOpenDataDir(item)"
 						>
-							<FolderOpenIcon class="size-4" aria-hidden="true" />
-							{{ copy.openDataDir }}
-						</Button>
+							<FolderOpenIcon aria-hidden="true" />
+						</IconButton>
+
+						<TeleportOverflowMenu
+							type="quiet"
+							:label="isRu ? 'Дополнительные действия' : 'More actions'"
+							:tooltip="isRu ? 'Дополнительные действия' : 'More actions'"
+							:options="getCardMenuOptions(item)"
+						>
+							<MoreVerticalIcon />
+						</TeleportOverflowMenu>
 					</div>
 
 					<template v-else>
-						<div class="flex flex-wrap items-center gap-2">
+						<div class="flex items-center gap-2">
 							<Button
 								type="outlined"
 								:loading="openingStoreEdition === item.edition"
@@ -418,14 +434,8 @@ onBeforeUnmount(() => {
 			</div>
 		</div>
 
-		<div
-			class="rounded-2xl bg-bg-raised border border-button-bg p-4 flex items-start gap-3 text-sm text-secondary"
-		>
-			<InfoIcon class="size-5 text-[--color-brand] shrink-0 mt-0.5" aria-hidden="true" />
-			<div class="flex flex-col gap-0.5">
-				<span class="font-semibold text-contrast">{{ copy.infoTitle }}</span>
-				<span>{{ copy.infoText }}</span>
-			</div>
-		</div>
+		<Admonition type="info" :header="copy.infoTitle">
+			{{ copy.infoText }}
+		</Admonition>
 	</div>
 </template>

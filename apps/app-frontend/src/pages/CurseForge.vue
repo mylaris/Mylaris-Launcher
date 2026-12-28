@@ -5,13 +5,14 @@ import {
 	CurseForgeIcon,
 	DownloadIcon,
 	ExternalIcon,
+	KeyIcon,
+	MoreVerticalIcon,
 	PackageIcon,
 	PlusIcon,
 	RefreshCwIcon,
 	SearchIcon,
 	SortAscIcon,
 	SortDescIcon,
-	SparklesIcon,
 	TrashIcon,
 	XCircleIcon,
 	XIcon,
@@ -20,10 +21,12 @@ import {
 import {
 	Admonition,
 	Button,
+	type ButtonMenuOption,
 	Combobox,
 	type ComboboxOption,
 	type FilterType,
 	type FilterValue,
+	IconButton,
 	Input,
 	LoadingIndicator,
 	NavTabs,
@@ -34,6 +37,9 @@ import {
 	ProjectPageDescription,
 	SearchSidebarFilter,
 	TagItem,
+	TeleportOverflowMenu,
+	type ToolbarTab,
+	ToolbarTabs,
 	injectNotificationManager,
 } from '@modrinth/ui'
 import { openUrl } from '@tauri-apps/plugin-opener'
@@ -402,19 +408,51 @@ const activeTabLabel = computed(
 	() => projectTabs.value.find((tab) => tab.id === currentType.value)?.label ?? m.value.tabs.mod,
 )
 
-const activeCategoryIndex = computed(() =>
-	Math.max(
-		0,
-		projectTabs.value.findIndex((tab) => tab.id === currentType.value),
-	),
-)
-
-const categoryNavLinks = computed(() =>
+const categoryToolbarTabs = computed<ToolbarTab<CfProjectType>[]>(() =>
 	projectTabs.value.map((tab) => ({
+		value: tab.id,
 		label: tab.label,
-		href: `#${tab.id}`,
 	})),
 )
+
+const selectedCategoryTab = computed<CfProjectType>({
+	get: () => currentType.value,
+	set: (value) => {
+		if (value !== currentType.value) {
+			switchType(value)
+		}
+	},
+})
+
+const headerMoreActions = computed<ButtonMenuOption[]>(() => [
+	{
+		id: 'cf-api-key',
+		label: keyStatus.value.configured
+			? isRu.value
+				? 'API-ключ CurseForge'
+				: 'CurseForge API key'
+			: m.value.apiKeyConfigure,
+		icon: KeyIcon,
+		action: () => {
+			showKeySettings.value = !showKeySettings.value
+		},
+	},
+	{ type: 'divider' },
+	{
+		id: 'sync-packs',
+		label: m.value.syncPacks,
+		icon: RefreshCwIcon,
+		disabled: syncingPacks.value,
+		action: () => void handleSyncPacks(),
+	},
+	{
+		id: 'desktop-shortcut',
+		label: m.value.desktopShortcut,
+		icon: ExternalIcon,
+		disabled: creatingShortcut.value,
+		action: () => void handleCreateShortcut(),
+	},
+])
 
 useRootBreadcrumb({
 	slot: 'browse',
@@ -1192,13 +1230,6 @@ function handleSourceTabClick(index: number) {
 	}
 }
 
-function handleCategoryTabClick(index: number) {
-	const target = projectTabs.value[index]
-	if (target) {
-		switchType(target.id)
-	}
-}
-
 function switchToModrinth() {
 	const queryInstance =
 		selectedInstanceId.value && selectedInstanceId.value !== NEW_INSTANCE_OPTION
@@ -1563,69 +1594,56 @@ async function installModProject(mod: CfMod, specificFileId?: number) {
 <template>
 	<div class="flex flex-col gap-4 p-6">
 		<!-- Source Switcher & Utility Actions (matches Modrinth Browse) -->
-		<div class="flex flex-wrap items-center justify-between gap-3">
-			<div class="flex flex-wrap items-center gap-3">
+		<div class="flex flex-col gap-3">
+			<div class="flex items-center justify-between gap-3">
 				<NavTabs
 					mode="local"
 					:active-index="1"
 					:links="sourceNavLinks"
 					@tab-click="handleSourceTabClick"
 				/>
-				<NavTabs
-					mode="local"
-					:active-index="activeCategoryIndex"
-					:links="categoryNavLinks"
-					@tab-click="handleCategoryTabClick"
-				/>
+
+				<div class="flex items-center gap-2 shrink-0">
+					<Button
+						v-if="!keyStatus.configured"
+						size="sm"
+						type="colored"
+						color="brand"
+						@click="showKeySettings = !showKeySettings"
+					>
+						<KeyIcon class="size-4" aria-hidden="true" />
+						{{ m.apiKeyConfigure }}
+					</Button>
+					<TeleportOverflowMenu
+						type="quiet"
+						:label="isRu ? 'Дополнительные действия' : 'More actions'"
+						:tooltip="isRu ? 'Дополнительные действия' : 'More actions'"
+						:options="headerMoreActions"
+					>
+						<MoreVerticalIcon />
+					</TeleportOverflowMenu>
+				</div>
 			</div>
 
-			<div class="flex flex-wrap items-center gap-2">
-				<Button
-					size="sm"
-					type="outlined"
-					:loading="syncingPacks"
-					@click="handleSyncPacks"
-				>
-					<RefreshCwIcon class="size-4" aria-hidden="true" />
-					{{ m.syncPacks }}
-				</Button>
-				<Button
-					size="sm"
-					type="outlined"
-					:loading="creatingShortcut"
-					@click="handleCreateShortcut"
-				>
-					<ExternalIcon class="size-4" aria-hidden="true" />
-					{{ m.desktopShortcut }}
-				</Button>
-				<Button
-					size="sm"
-					:type="keyStatus.configured ? 'outlined' : 'colored'"
-					:color="keyStatus.configured ? undefined : 'brand'"
-					@click="showKeySettings = !showKeySettings"
-				>
-					<span
-						class="size-2 rounded-full shrink-0"
-						:class="keyStatus.configured ? 'bg-[--color-green]' : 'bg-[--color-orange]'"
-					/>
-					<span v-if="keyStatus.configured">
-						{{ m.apiKeyConnected }} {{ keyStatus.maskedKey ?? m.apiKeyReady }}
-					</span>
-					<span v-else>{{ m.apiKeyConfigure }}</span>
-				</Button>
+			<div class="flex flex-wrap items-center justify-between gap-2">
+				<ToolbarTabs
+					v-model="selectedCategoryTab"
+					:tabs="categoryToolbarTabs"
+					:label="isRu ? 'Категории CurseForge' : 'CurseForge categories'"
+				/>
 			</div>
 		</div>
 
-		<!-- Smooth API Key Onboarding & Settings Card -->
+		<!-- API Key Onboarding & Settings Card -->
 		<Transition name="cf-fade">
 			<div
 				v-if="showKeySettings || !keyStatus.configured"
-				class="rounded-2xl border border-solid border-surface-4 bg-bg-raised p-5 flex flex-col gap-4 card-shadow"
+				class="rounded-2xl border border-solid border-surface-5 bg-bg-raised p-4 flex flex-col gap-3"
 			>
 				<div class="flex flex-wrap items-start justify-between gap-4">
 					<div class="flex flex-col gap-1 max-w-3xl">
-						<div class="flex items-center gap-2 text-base font-bold text-contrast">
-							<SparklesIcon class="size-5 text-brand shrink-0" aria-hidden="true" />
+						<div class="flex items-center gap-2 text-base font-semibold text-contrast">
+							<KeyIcon class="size-4 text-brand shrink-0" aria-hidden="true" />
 							<span>
 								{{ keyStatus.configured ? m.keyCardManageTitle : m.keyCardSetupTitle }}
 							</span>
@@ -1648,24 +1666,6 @@ async function installModProject(mod: CfMod, specificFileId?: number) {
 					>
 						{{ m.hideBtn }}
 					</Button>
-				</div>
-
-				<div
-					v-if="!keyStatus.configured"
-					class="grid grid-cols-1 md:grid-cols-3 gap-2.5 text-xs text-secondary"
-				>
-					<div class="rounded-xl border border-solid border-surface-4 bg-surface-3 px-3.5 py-2.5 flex items-center gap-2.5">
-						<span class="size-5 rounded-full bg-brand text-[--color-accent-contrast] font-bold flex items-center justify-center shrink-0">1</span>
-						<span>{{ m.step1 }}</span>
-					</div>
-					<div class="rounded-xl border border-solid border-surface-4 bg-surface-3 px-3.5 py-2.5 flex items-center gap-2.5">
-						<span class="size-5 rounded-full bg-brand text-[--color-accent-contrast] font-bold flex items-center justify-center shrink-0">2</span>
-						<span>{{ m.step2 }}</span>
-					</div>
-					<div class="rounded-xl border border-solid border-surface-4 bg-surface-3 px-3.5 py-2.5 flex items-center gap-2.5">
-						<span class="size-5 rounded-full bg-brand text-[--color-accent-contrast] font-bold flex items-center justify-center shrink-0">3</span>
-						<span>{{ m.step3 }}</span>
-					</div>
 				</div>
 
 				<div
@@ -1696,7 +1696,7 @@ async function installModProject(mod: CfMod, specificFileId?: number) {
 						:loading="savingKey"
 						@click="handlePasteFromClipboard(false)"
 					>
-						<SparklesIcon class="size-4 text-brand" aria-hidden="true" />
+						<KeyIcon class="size-4" aria-hidden="true" />
 						{{ m.pasteClipboardBtn }}
 					</Button>
 					<Button
@@ -1712,7 +1712,7 @@ async function installModProject(mod: CfMod, specificFileId?: number) {
 					</Button>
 				</div>
 
-				<div class="flex flex-wrap items-center gap-2 border-0 border-t border-solid border-surface-4 pt-3">
+				<div class="flex flex-wrap items-center gap-2 border-0 border-t border-solid border-surface-5 pt-3">
 					<Input
 						v-model="apiKeyInput"
 						type="password"
@@ -1763,15 +1763,15 @@ async function installModProject(mod: CfMod, specificFileId?: number) {
 				</template>
 			</Combobox>
 
-			<Button
+			<IconButton
 				v-tooltip="selectedSortOrder === 'desc' ? m.sortOrderDesc : m.sortOrderAsc"
-				size="sm"
-				type="outlined"
+				type="quiet"
+				:label="selectedSortOrder === 'desc' ? m.sortOrderDesc : m.sortOrderAsc"
 				@click="toggleSortOrder"
 			>
-				<SortDescIcon v-if="selectedSortOrder === 'desc'" class="size-4" aria-hidden="true" />
-				<SortAscIcon v-else class="size-4" aria-hidden="true" />
-			</Button>
+				<SortDescIcon v-if="selectedSortOrder === 'desc'" aria-hidden="true" />
+				<SortAscIcon v-else aria-hidden="true" />
+			</IconButton>
 
 			<template v-if="currentType !== 'modpack'">
 				<Combobox
@@ -1786,15 +1786,15 @@ async function installModProject(mod: CfMod, specificFileId?: number) {
 					</template>
 				</Combobox>
 
-				<Button
+				<IconButton
 					v-tooltip="m.refreshInstancesTooltip"
-					size="sm"
-					type="outlined"
+					type="quiet"
+					:label="m.refreshInstancesTooltip"
 					:loading="refreshingInstances"
 					@click="refreshInstancesList(undefined, true)"
 				>
-					<RefreshCwIcon class="size-4" aria-hidden="true" />
-				</Button>
+					<RefreshCwIcon aria-hidden="true" />
+				</IconButton>
 			</template>
 
 			<Button v-if="hasActiveFilters" size="sm" type="outlined" @click="resetFilters">

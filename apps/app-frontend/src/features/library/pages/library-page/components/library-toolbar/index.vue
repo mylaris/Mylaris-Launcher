@@ -6,6 +6,7 @@ import {
 	commonMessages,
 	defineMessages,
 	groupingMessages,
+	IconButton,
 	injectNotificationManager,
 	ListToolbar,
 	type ToolbarTab,
@@ -182,10 +183,12 @@ function openNewGroup(event: MouseEvent) {
 		<div class="flex flex-wrap items-center justify-between gap-2">
 			<ToolbarTabs v-model="activeTab" :tabs="tabs" :label="formatMessage(messages.tabsLabel)" />
 			<div class="ml-auto flex flex-wrap gap-2">
-				<Button
+				<IconButton
 					v-if="showSyncButton"
+					v-tooltip="syncButtonLabel"
 					type="outlined"
 					size="lg"
+					:label="syncButtonLabel"
 					:disabled="syncingOriginal"
 					@click="handleSyncOriginal"
 				>
@@ -195,8 +198,7 @@ function openNewGroup(event: MouseEvent) {
 						aria-hidden="true"
 					/>
 					<LinkIcon v-else aria-hidden="true" />
-					{{ syncButtonLabel }}
-				</Button>
+				</IconButton>
 				<Button
 					v-if="activeTab === 'installed' && tabInstances.length > 0"
 					type="outlined"

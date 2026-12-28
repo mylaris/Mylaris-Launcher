@@ -1,11 +1,17 @@
 <script setup lang="ts">
-import { CompassIcon, CurseForgeIcon, ExternalIcon, GlobeIcon, RefreshCwIcon } from '@modrinth/assets'
-import type { ServerSetupModalHandle } from '@modrinth/ui'
+import {
+	CompassIcon,
+	CurseForgeIcon,
+	ExternalIcon,
+	GlobeIcon,
+	MoreVerticalIcon,
+	RefreshCwIcon,
+} from '@modrinth/assets'
+import type { ButtonMenuOption, ServerSetupModalHandle } from '@modrinth/ui'
 import {
 	BrowseInstallHeader,
 	BrowsePageLayout,
 	BrowseSidebar,
-	Button,
 	ContextMenu,
 	defineMessages,
 	injectNotificationManager,
@@ -13,6 +19,7 @@ import {
 	NavTabs,
 	ServerInstallSetupModal,
 	ServerInstallVersionModal,
+	TeleportOverflowMenu,
 	useVIntl,
 } from '@modrinth/ui'
 import { useQueryClient } from '@tanstack/vue-query'
@@ -52,6 +59,23 @@ const sourceTabs = [
 const isRuBrowse = computed(() => /^(ru|uk|be|kk)/i.test(i18n.global.locale.value))
 const syncingPacks = ref(false)
 const creatingShortcut = ref(false)
+
+const browseMoreActions = computed<ButtonMenuOption[]>(() => [
+	{
+		id: 'sync-packs',
+		label: isRuBrowse.value ? 'Синхронизировать паки' : 'Sync packs',
+		icon: RefreshCwIcon,
+		disabled: syncingPacks.value,
+		action: () => void handleBrowseSyncPacks(),
+	},
+	{
+		id: 'desktop-shortcut',
+		label: isRuBrowse.value ? 'Ярлык на рабочий стол' : 'Create desktop shortcut',
+		icon: ExternalIcon,
+		disabled: creatingShortcut.value,
+		action: () => void handleBrowseCreateShortcut(),
+	},
+])
 
 function handleSourceTabClick(index: number) {
 	if (index !== 1) return
@@ -131,26 +155,14 @@ const { contextMenuRef } = useAppBrowseManager({ tags: browseTags.tags, targets 
 				:links="sourceTabs"
 				@tab-click="handleSourceTabClick"
 			/>
-			<div class="flex flex-wrap items-center gap-2">
-				<Button
-					size="sm"
-					type="outlined"
-					:loading="syncingPacks"
-					@click="handleBrowseSyncPacks"
-				>
-					<RefreshCwIcon class="size-4" aria-hidden="true" />
-					{{ isRuBrowse ? 'Синхронизировать паки' : 'Sync Packs' }}
-				</Button>
-				<Button
-					size="sm"
-					type="outlined"
-					:loading="creatingShortcut"
-					@click="handleBrowseCreateShortcut"
-				>
-					<ExternalIcon class="size-4" aria-hidden="true" />
-					{{ isRuBrowse ? 'Ярлык на рабочий стол' : 'Desktop Shortcut' }}
-				</Button>
-			</div>
+			<TeleportOverflowMenu
+				type="quiet"
+				:label="isRuBrowse ? 'Дополнительные действия' : 'More actions'"
+				:tooltip="isRuBrowse ? 'Дополнительные действия' : 'More actions'"
+				:options="browseMoreActions"
+			>
+				<MoreVerticalIcon />
+			</TeleportOverflowMenu>
 		</div>
 		<StickyBrowseHeader v-if="target" class="mb-2">
 			<BrowseInstallHeader

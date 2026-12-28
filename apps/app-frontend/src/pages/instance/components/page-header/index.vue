@@ -70,8 +70,6 @@
 					<IconButton
 						v-if="!instance.launch_blocked && instance.install_stage === 'installed'"
 						v-tooltip="isRu ? 'Открыть ещё окно' : 'Launch another window'"
-						type="colored"
-						color="brand"
 						size="xl"
 						native-type="button"
 						:label="isRu ? 'Открыть ещё окно' : 'Launch another window'"

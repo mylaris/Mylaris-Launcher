@@ -3,7 +3,7 @@
 		<!-- Active update progress card -->
 		<div
 			v-if="updating"
-			class="rounded-xl border border-solid border-brand/60 bg-bg-raised px-4 py-3 flex flex-col gap-2.5 shadow-sm"
+			class="rounded-2xl border border-solid border-surface-5 bg-bg-raised px-4 py-3 flex flex-col gap-2.5"
 		>
 			<div class="flex items-center justify-between gap-3">
 				<div class="flex items-center gap-3 min-w-0">
@@ -42,7 +42,7 @@
 		<!-- Update available banner -->
 		<div
 			v-else-if="updateInfo?.updateAvailable && updateInfo.latestFile"
-			class="rounded-xl border border-solid border-brand/60 bg-bg-raised px-4 py-3 flex flex-wrap items-center justify-between gap-3 shadow-sm"
+			class="rounded-2xl border border-solid border-surface-5 bg-bg-raised px-4 py-3 flex flex-wrap items-center justify-between gap-3"
 		>
 			<div class="flex items-center gap-3 min-w-0 flex-1">
 				<Avatar
@@ -75,7 +75,7 @@
 				</div>
 			</div>
 
-			<div class="flex flex-wrap items-center gap-2 shrink-0">
+			<div class="flex items-center gap-2 shrink-0">
 				<Button
 					size="sm"
 					type="colored"
@@ -86,48 +86,29 @@
 					<DownloadIcon class="size-4" aria-hidden="true" />
 					{{ m.updateNowBtn }}
 				</Button>
-				<Button
+				<TeleportOverflowMenu
+					type="quiet"
 					size="sm"
-					type="outlined"
-					:disabled="offline || isBusy"
-					@click="openVersionsModal"
+					:label="isRu ? 'Действия CurseForge' : 'CurseForge actions'"
+					:tooltip="isRu ? 'Действия CurseForge' : 'CurseForge actions'"
+					:options="cfMenuOptions"
 				>
-					<HistoryIcon class="size-4" aria-hidden="true" />
-					{{ m.versionsBtn }}
-				</Button>
-				<Button
-					v-tooltip="m.checkUpdatesTooltip"
-					size="sm"
-					type="outlined"
-					:loading="updateQuery.isFetching.value"
-					:disabled="offline"
-					@click="() => updateQuery.refetch()"
-				>
-					<RefreshCwIcon class="size-4" aria-hidden="true" />
-				</Button>
-				<Button
-					v-if="link.websiteUrl"
-					v-tooltip="m.openOnCfTooltip"
-					size="sm"
-					type="outlined"
-					@click="openExternalPage(link.websiteUrl)"
-				>
-					<ExternalIcon class="size-4" aria-hidden="true" />
-				</Button>
+					<MoreVerticalIcon />
+				</TeleportOverflowMenu>
 			</div>
 		</div>
 
-		<!-- Linked & up-to-date compact bar -->
+		<!-- Linked & up-to-date compact strip -->
 		<div
 			v-else
-			class="rounded-xl border border-solid border-surface-4 bg-bg-raised px-4 py-2.5 flex flex-wrap items-center justify-between gap-3"
+			class="rounded-xl bg-bg-raised px-3.5 py-2 flex items-center justify-between gap-3"
 		>
 			<div class="flex items-center gap-2.5 min-w-0 flex-1">
 				<CurseForgeIcon class="size-4 text-brand shrink-0" aria-hidden="true" />
 				<span class="text-sm font-medium text-contrast truncate">
 					{{ link.modName }}
 				</span>
-				<span class="rounded-md bg-surface-3 px-2 py-0.5 text-xs text-secondary truncate max-w-[260px]">
+				<span class="text-xs text-secondary truncate max-w-[260px]">
 					{{ link.fileDisplayName || link.fileName }}
 				</span>
 				<span
@@ -151,45 +132,15 @@
 				</span>
 			</div>
 
-			<div class="flex flex-wrap items-center gap-1.5 shrink-0">
-				<Button
-					size="sm"
-					type="outlined"
-					:loading="updateQuery.isFetching.value"
-					:disabled="offline || isBusy"
-					@click="() => updateQuery.refetch()"
-				>
-					<RefreshCwIcon class="size-3.5" aria-hidden="true" />
-					{{ m.checkBtn }}
-				</Button>
-				<Button
-					size="sm"
-					type="outlined"
-					:disabled="offline || isBusy"
-					@click="openVersionsModal"
-				>
-					<HistoryIcon class="size-3.5" aria-hidden="true" />
-					{{ m.versionsBtn }}
-				</Button>
-				<Button
-					v-tooltip="m.linkSettingsTooltip"
-					size="sm"
-					type="outlined"
-					:disabled="isBusy"
-					@click="emit('openLinkModal')"
-				>
-					<LinkIcon class="size-3.5" aria-hidden="true" />
-				</Button>
-				<Button
-					v-if="link.websiteUrl"
-					v-tooltip="m.openOnCfTooltip"
-					size="sm"
-					type="outlined"
-					@click="openExternalPage(link.websiteUrl)"
-				>
-					<ExternalIcon class="size-3.5" aria-hidden="true" />
-				</Button>
-			</div>
+			<TeleportOverflowMenu
+				type="quiet"
+				size="sm"
+				:label="isRu ? 'Действия CurseForge' : 'CurseForge actions'"
+				:tooltip="isRu ? 'Действия CurseForge' : 'CurseForge actions'"
+				:options="cfMenuOptions"
+			>
+				<MoreVerticalIcon />
+			</TeleportOverflowMenu>
 		</div>
 
 		<!-- Version picker modal -->
@@ -322,14 +273,17 @@ import {
 	ExternalIcon,
 	HistoryIcon,
 	LinkIcon,
+	MoreVerticalIcon,
 	RefreshCwIcon,
 } from '@modrinth/assets'
 import {
 	Admonition,
 	Avatar,
 	Button,
+	type ButtonMenuOption,
 	LoadingIndicator,
 	NewModal,
+	TeleportOverflowMenu,
 	injectNotificationManager,
 } from '@modrinth/ui'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
@@ -491,6 +445,45 @@ const isBusy = computed(
 		props.instance.content_locked ||
 		props.instance.install_stage !== 'installed',
 )
+
+const cfMenuOptions = computed<ButtonMenuOption[]>(() => {
+	const options: ButtonMenuOption[] = [
+		{
+			id: 'check-updates',
+			label: m.value.checkUpdatesTooltip,
+			icon: RefreshCwIcon,
+			disabled: props.offline || isBusy.value || updateQuery.isFetching.value,
+			action: () => void updateQuery.refetch(),
+		},
+		{
+			id: 'choose-version',
+			label: m.value.versionsBtn,
+			icon: HistoryIcon,
+			disabled: props.offline || isBusy.value,
+			action: () => void openVersionsModal(),
+		},
+		{
+			id: 'link-settings',
+			label: m.value.linkSettingsTooltip,
+			icon: LinkIcon,
+			disabled: isBusy.value,
+			action: () => emit('openLinkModal'),
+		},
+	]
+	if (link.value?.websiteUrl) {
+		const url = link.value.websiteUrl
+		options.push(
+			{ type: 'divider' },
+			{
+				id: 'open-curseforge',
+				label: m.value.openOnCfTooltip,
+				icon: ExternalIcon,
+				action: () => openExternalPage(url),
+			},
+		)
+	}
+	return options
+})
 
 const progressStageLabel = computed(() => {
 	const stage = progressEvent.value?.stage ?? 'downloading_pack'
