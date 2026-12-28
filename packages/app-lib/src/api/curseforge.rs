@@ -1013,21 +1013,6 @@ async fn verify_sha1_if_present_async(
     Ok(())
 }
 
-#[cfg(test)]
-fn verify_sha1_if_present(file: &CfFile, bytes: &[u8]) -> crate::Result<()> {
-    if let Some(expected) = cf_file_sha1(file) {
-        let actual = sha1_smol::Sha1::from(bytes).hexdigest();
-        if !actual.eq_ignore_ascii_case(&expected) {
-            return Err(ErrorKind::InputError(format!(
-                "Downloaded file {} failed SHA1 verification",
-                file.file_name
-            ))
-            .into());
-        }
-    }
-    Ok(())
-}
-
 #[derive(Deserialize)]
 struct ModrinthFileHashes {
     sha1: Option<String>,
