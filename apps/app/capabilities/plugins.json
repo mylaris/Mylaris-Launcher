@@ -115,6 +115,7 @@
 		"friends:default",
 		"worlds:default",
 		"themes:default",
-		"curseforge:default"
+		"curseforge:default",
+		"bedrock:default"
 	]
 }

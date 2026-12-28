@@ -562,6 +562,19 @@ fn main() {
                     .default_permission(
                         DefaultPermissionRule::AllowAllCommands,
                     ),
+            )
+            .plugin(
+                "bedrock",
+                InlinedPlugin::new()
+                    .commands(&[
+                        "bedrock_get_status",
+                        "bedrock_launch",
+                        "bedrock_open_data_dir",
+                        "bedrock_open_store",
+                    ])
+                    .default_permission(
+                        DefaultPermissionRule::AllowAllCommands,
+                    ),
             ),
     )
     .expect("Failed to run tauri-build");

@@ -4,6 +4,7 @@ import {
 	ArrowBigUpDashIcon,
 	ArrowLeftRightIcon,
 	CompassIcon,
+	CubeIcon,
 	ImageIcon,
 	LogInIcon,
 	LogOutIcon,
@@ -574,6 +575,10 @@ const messages = defineMessages({
 	home: {
 		id: 'app.nav.home',
 		defaultMessage: 'Home',
+	},
+	bedrock: {
+		id: 'app.nav.bedrock',
+		defaultMessage: 'Minecraft: Bedrock Edition',
 	},
 	screenshots: {
 		id: 'app.nav.screenshots',
@@ -2088,6 +2093,13 @@ provideAppUpdateDownloadProgress(appUpdateDownload)
 				"
 			>
 				<CompassIcon />
+			</NavButton>
+			<NavButton
+				v-tooltip.right="formatMessage(messages.bedrock)"
+				to="/bedrock"
+				:is-primary="(route) => route.path.startsWith('/bedrock')"
+			>
+				<CubeIcon />
 			</NavButton>
 			<NavButton
 				v-if="appSettings.showSkinSelectorInSidebar"

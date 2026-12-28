@@ -31,6 +31,11 @@ export default new createRouter({
 			component: () => import('@/pages/CurseForge.vue'),
 		},
 		{
+			path: '/bedrock',
+			name: 'Bedrock',
+			component: () => import('@/pages/Bedrock.vue'),
+		},
+		{
 			path: '/skins',
 			name: 'Skin selector',
 			component: () => import('@/pages/Skins.vue'),

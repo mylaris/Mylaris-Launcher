@@ -428,6 +428,7 @@ fn main() {
         .plugin(api::worlds::init())
         .plugin(api::themes::init())
         .plugin(api::curseforge::init())
+        .plugin(api::bedrock::init())
         .manage(PendingUpdateData::default())
         .manage(RestartAfterPendingUpdate::default())
         .invoke_handler(tauri::generate_handler![
