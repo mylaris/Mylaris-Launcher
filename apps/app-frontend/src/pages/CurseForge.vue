@@ -6,7 +6,6 @@ import {
 	ExternalIcon,
 	MoreVerticalIcon,
 	PackageIcon,
-	PlusIcon,
 	RefreshCwIcon,
 	SearchIcon,
 	SortAscIcon,
@@ -21,6 +20,9 @@ import {
 	type ButtonMenuOption,
 	Combobox,
 	type ComboboxOption,
+	type ContentInstallInstance,
+	ContentInstallModal,
+	type ContentInstallProjectInfo,
 	type FilterType,
 	type FilterValue,
 	IconButton,
@@ -66,6 +68,7 @@ import {
 	cfSearch,
 } from '@/helpers/curseforge'
 import { getCurseForgeCategoryIcon } from '@/helpers/curseforge-icons'
+import { getInstanceIconUrl } from '@/helpers/instance'
 import { instanceKeys, instanceListQueryOptions } from '@/features/instances/queries'
 import { syncAllPacksAndImportCurseForge } from '@/helpers/pack-sync'
 import { get_game_versions } from '@/helpers/tags'
@@ -75,7 +78,9 @@ import { useRootBreadcrumb } from '@/shared/breadcrumbs'
 
 type CfProjectType = 'modpack' | 'mod' | 'resourcepack' | 'shader'
 
-const NEW_INSTANCE_OPTION = '__new__'
+const ALL_INSTALL_LOADERS = ['vanilla', 'fabric', 'quilt', 'neoforge', 'forge']
+const CF_KNOWN_LOADERS = new Set(['fabric', 'forge', 'neoforge', 'quilt'])
+const GAME_VERSION_PATTERN = /^\d+\.\d+(?:\.\d+)?$/
 
 const route = useRoute()
 const router = useRouter()
@@ -115,7 +120,7 @@ const messagesRu = {
 	sortPrefix: 'Сортировка:',
 	sortOrderDesc: 'По убыванию',
 	sortOrderAsc: 'По возрастанию',
-	targetPrefix: 'Куда:',
+	targetInstancePrefix: 'Сборка:',
 	filterGameVersion: 'Версия игры',
 	filterLoader: 'Загрузчик',
 	filterCategories: 'Категории',
@@ -125,13 +130,7 @@ const messagesRu = {
 	filterMaxCategoriesHint: 'CurseForge позволяет выбрать до 10 категорий одновременно.',
 	filterConfigureKeyHint: 'API-ключ CurseForge не задан в этой сборке.',
 	clearAllFilters: 'Сбросить все фильтры',
-	newInstanceOption: '+ Создать новый инстанс автоматически',
-	refreshInstancesTooltip: 'Обновить список инстансов',
 	resetFilters: 'Сбросить фильтры',
-	newInstanceHintEmpty:
-		'Пока нет ни одного инстанса — при установке лаунчер сам создаст подходящий инстанс и установит выбранный файл.',
-	newInstanceHintChosen:
-		'Для выбранного файла будет автоматически создан отдельный инстанс под его версию и загрузчик.',
 	emptyTitle: 'Проекты по заданным фильтрам не найдены',
 	emptyDesc: 'Попробуйте изменить запрос, выбрать другую версию Minecraft или сбросить фильтры.',
 	noDescription: 'Описание отсутствует',
@@ -184,8 +183,6 @@ const messagesRu = {
 	blockedAllClaimedTitle: 'Все заблокированные файлы установлены',
 	blockedAllClaimedText: 'Файлы перенесены в инстанс и очищены из папки Загрузки.',
 	unknownError: 'Неизвестная ошибка',
-	newInstanceFallbackName: 'новый инстанс',
-	selectedInstanceFallbackName: 'выбранный инстанс',
 }
 
 const messagesEn = {
@@ -219,7 +216,7 @@ const messagesEn = {
 	sortPrefix: 'Sort:',
 	sortOrderDesc: 'Descending',
 	sortOrderAsc: 'Ascending',
-	targetPrefix: 'Target:',
+	targetInstancePrefix: 'Instance:',
 	filterGameVersion: 'Game version',
 	filterLoader: 'Loader',
 	filterCategories: 'Categories',
@@ -229,13 +226,7 @@ const messagesEn = {
 	filterMaxCategoriesHint: 'CurseForge allows up to 10 categories at once.',
 	filterConfigureKeyHint: 'CurseForge API key is not configured in this build.',
 	clearAllFilters: 'Clear all filters',
-	newInstanceOption: '+ Create new instance automatically',
-	refreshInstancesTooltip: 'Refresh instances',
 	resetFilters: 'Reset filters',
-	newInstanceHintEmpty:
-		'No instances yet — clicking Install will automatically create a compatible instance and install the file.',
-	newInstanceHintChosen:
-		'Auto-create mode active: a separate instance will be created for the installed file.',
 	emptyTitle: 'No CurseForge projects matched your filters',
 	emptyDesc: 'Try changing the search query, selecting a different Minecraft version, or resetting filters.',
 	noDescription: 'No description provided',
@@ -288,8 +279,6 @@ const messagesEn = {
 	blockedAllClaimedTitle: 'All blocked files installed',
 	blockedAllClaimedText: 'Moved files into the instance and removed temporary downloads.',
 	unknownError: 'Unknown error',
-	newInstanceFallbackName: 'new instance',
-	selectedInstanceFallbackName: 'selected instance',
 }
 
 const m = computed(() => (isRu.value ? messagesRu : messagesEn))
@@ -413,13 +402,26 @@ const loadingResults = ref(false)
 const results = ref<CfMod[]>([])
 
 const instances = ref<GameInstance[]>([])
-const selectedInstanceId = ref<string>(NEW_INSTANCE_OPTION)
-const refreshingInstances = ref(false)
 const syncingPacks = ref(false)
 const creatingShortcut = ref(false)
 
 const installingModId = ref<number | null>(null)
 const installingFileId = ref<number | null>(null)
+
+const installModalRef = ref<InstanceType<typeof ContentInstallModal> | null>(null)
+const installModalMod = ref<CfMod | null>(null)
+const installModalSpecificFile = ref<CfFile | null>(null)
+const installModalFiles = ref<CfFile[]>([])
+const installModalInstances = ref<ContentInstallInstance[]>([])
+const installModalCompatibleLoaders = ref<string[]>([])
+const installModalGameVersions = ref<string[]>([])
+const installModalReleaseGameVersions = ref<Set<string>>(new Set())
+const installModalLoading = ref(false)
+const installModalDefaultTab = ref<'existing' | 'new'>('existing')
+const installModalPreferredLoader = ref<string | null>(null)
+const installModalPreferredGameVersion = ref<string | null>(null)
+const installModalProjectInfo = ref<ContentInstallProjectInfo | null>(null)
+let installModalRequestSeq = 0
 
 const detailModalRef = ref<InstanceType<typeof NewModal> | null>(null)
 const activeMod = ref<CfMod | null>(null)
@@ -610,13 +612,14 @@ const sortComboboxOptions = computed<ComboboxOption<number>[]>(() => [
 	{ value: 4, label: m.value.sorts.name },
 ])
 
-const instanceComboboxOptions = computed<ComboboxOption<string>[]>(() => [
-	{ value: NEW_INSTANCE_OPTION, label: m.value.newInstanceOption, icon: PlusIcon },
-	...instances.value.map((inst) => ({
-		value: inst.id,
-		label: `${inst.name} (${inst.game_version} · ${inst.loader})`,
-	})),
-])
+const lockedInstanceId = computed(() => (typeof route.query.i === 'string' ? route.query.i : ''))
+
+const lockedInstance = computed(
+	() =>
+		(lockedInstanceId.value
+			? instances.value.find((inst) => inst.id === lockedInstanceId.value)
+			: null) ?? null,
+)
 
 const totalPages = computed(() =>
 	Math.max(1, Math.min(Math.floor(MAX_CURSEFORGE_OFFSET_TOTAL / pageSize), Math.ceil(totalCount.value / pageSize))),
@@ -630,19 +633,15 @@ const hasActiveFilters = computed(
 		selectedSortOrder.value !== 'desc',
 )
 
-const selectedInstanceLabel = computed(() => {
-	if (selectedInstanceId.value === NEW_INSTANCE_OPTION) {
-		return m.value.newInstanceFallbackName
-	}
-	const found = instances.value.find((inst) => inst.id === selectedInstanceId.value)
-	return found ? found.name : m.value.selectedInstanceFallbackName
-})
+const installButtonLabel = computed(() =>
+	currentType.value === 'modpack' ? m.value.installPackBtn : m.value.installBtn,
+)
 
-const installButtonLabel = computed(() => {
-	if (currentType.value === 'modpack') return m.value.installPackBtn
-	if (selectedInstanceId.value === NEW_INSTANCE_OPTION) return m.value.createInstallBtn
-	return m.value.installBtn
-})
+function clearLockedInstance() {
+	const nextQuery = { ...route.query }
+	delete nextQuery.i
+	void router.replace({ query: nextQuery })
+}
 
 async function ensureCategoriesForClass(classId: number) {
 	if (!keyStatus.value.configured || categoriesByClass.value[classId]) return
@@ -791,10 +790,6 @@ watch(
 	{ deep: true },
 )
 
-function handleTargetInstanceChange(nextInstanceId: string) {
-	selectedInstanceId.value = nextInstanceId
-}
-
 function handleSortChange(nextSortField: number) {
 	selectedSort.value = nextSortField
 	selectedSortOrder.value = nextSortField === 4 ? 'asc' : 'desc'
@@ -818,36 +813,12 @@ function clearSidebarFilters() {
 	triggerNewSearch()
 }
 
-async function refreshInstancesList(preferredId?: string, force = false) {
-	refreshingInstances.value = true
-	try {
-		if (force) {
-			await queryClient.invalidateQueries({ queryKey: instanceKeys.list() })
-		}
-		const list = await queryClient.fetchQuery(instanceListQueryOptions())
-		instances.value = list
-
-		if (preferredId && list.some((item) => item.id === preferredId)) {
-			selectedInstanceId.value = preferredId
-			return
-		}
-
-		const queryInstance = typeof route.query.i === 'string' ? route.query.i : ''
-		if (queryInstance && list.some((item) => item.id === queryInstance)) {
-			selectedInstanceId.value = queryInstance
-		} else if (
-			selectedInstanceId.value !== NEW_INSTANCE_OPTION &&
-			list.some((item) => item.id === selectedInstanceId.value)
-		) {
-			return
-		} else if (list.length > 0) {
-			selectedInstanceId.value = list[0].id
-		} else {
-			selectedInstanceId.value = NEW_INSTANCE_OPTION
-		}
-	} finally {
-		refreshingInstances.value = false
+async function refreshInstancesList(force = false) {
+	if (force) {
+		await queryClient.invalidateQueries({ queryKey: instanceKeys.list() })
 	}
+	const list = await queryClient.fetchQuery(instanceListQueryOptions())
+	instances.value = list
 }
 
 async function loadKeyStatusAndInstances() {
@@ -919,7 +890,7 @@ async function handleSyncPacks() {
 	syncingPacks.value = true
 	try {
 		const { syncedCount, importedCount } = await syncAllPacksAndImportCurseForge()
-		await refreshInstancesList(undefined, true)
+		await refreshInstancesList(true)
 
 		const summary = isRu.value
 			? importedCount > 0
@@ -1216,25 +1187,411 @@ function openAllBlockedInBrowser() {
 	})
 }
 
-async function installModProject(mod: CfMod, specificFileId?: number) {
-	let targetFileId = specificFileId
+function getProjectTypeForMod(mod: CfMod): CfProjectType {
+	if (mod.classId === CF_CLASS_MODPACKS) return 'modpack'
+	if (mod.classId === CF_CLASS_RESOURCEPACKS) return 'resourcepack'
+	if (mod.classId === CF_CLASS_SHADERS) return 'shader'
+	if (mod.classId === CF_CLASS_MODS) return 'mod'
+	return currentType.value
+}
+
+function extractFileLoaders(file: CfFile): string[] {
+	const found: string[] = []
+	for (const entry of file.gameVersions ?? []) {
+		const lower = entry.trim().toLowerCase()
+		if (CF_KNOWN_LOADERS.has(lower) && !found.includes(lower)) {
+			found.push(lower)
+		}
+	}
+	return found
+}
+
+function extractFileGameVersions(file: CfFile): string[] {
+	const knownSet = new Set(gameVersionEntries.value.map((entry) => entry.version))
+	const found: string[] = []
+	for (const entry of file.gameVersions ?? []) {
+		const trimmed = entry.trim()
+		if ((GAME_VERSION_PATTERN.test(trimmed) || knownSet.has(trimmed)) && !found.includes(trimmed)) {
+			found.push(trimmed)
+		}
+	}
+	return found
+}
+
+function isCfFileCompatible(
+	file: CfFile,
+	gameVersion: string,
+	loader: string,
+	projectType: CfProjectType,
+): boolean {
+	const fileGameVersions = extractFileGameVersions(file)
+	const versionMatches =
+		fileGameVersions.length === 0 || (gameVersion ? fileGameVersions.includes(gameVersion) : true)
+	if (!versionMatches) return false
+
+	if (projectType !== 'mod') return true
+	const fileLoaders = extractFileLoaders(file)
+	return fileLoaders.length === 0 || fileLoaders.includes(loader.trim().toLowerCase())
+}
+
+function pickBestCfFile(
+	files: CfFile[],
+	gameVersion: string,
+	loader: string,
+	projectType: CfProjectType,
+): CfFile | null {
+	if (files.length === 0) return null
+	const sorted = files.slice().sort((a, b) => {
+		const releaseDiff = (a.releaseType || 3) - (b.releaseType || 3)
+		if (releaseDiff !== 0) return releaseDiff
+		const timeA = Date.parse(a.fileDate || '') || 0
+		const timeB = Date.parse(b.fileDate || '') || 0
+		return timeB - timeA
+	})
+
+	const exactMatch = sorted.find((file) =>
+		isCfFileCompatible(file, gameVersion, loader, projectType),
+	)
+	if (exactMatch) return exactMatch
+
+	const versionOnlyMatch = sorted.find((file) => {
+		const fileGameVersions = extractFileGameVersions(file)
+		return fileGameVersions.length === 0 || fileGameVersions.includes(gameVersion)
+	})
+	return versionOnlyMatch ?? sorted[0] ?? null
+}
+
+function extractModalCompatibility(files: CfFile[], projectType: CfProjectType) {
+	let compatibleLoaders: string[]
+	if (projectType === 'mod') {
+		const loaderSet = new Set<string>()
+		for (const file of files) {
+			for (const loader of extractFileLoaders(file)) {
+				loaderSet.add(loader)
+			}
+		}
+		compatibleLoaders =
+			loaderSet.size > 0
+				? ALL_INSTALL_LOADERS.filter((loader) => loaderSet.has(loader))
+				: ['fabric', 'neoforge', 'forge', 'quilt']
+	} else {
+		compatibleLoaders = [...ALL_INSTALL_LOADERS]
+	}
+
+	const versionSet = new Set<string>()
+	for (const file of files) {
+		for (const version of extractFileGameVersions(file)) {
+			versionSet.add(version)
+		}
+	}
+
+	const releases = new Set<string>()
+	const orderedVersions: string[] = []
+	for (const entry of gameVersionEntries.value) {
+		if (versionSet.size === 0 || versionSet.has(entry.version)) {
+			orderedVersions.push(entry.version)
+			if (entry.version_type === 'release') {
+				releases.add(entry.version)
+			}
+		}
+	}
+	for (const version of versionSet) {
+		if (!orderedVersions.includes(version)) {
+			orderedVersions.push(version)
+		}
+	}
+
+	return {
+		compatibleLoaders,
+		gameVersions: orderedVersions,
+		releaseGameVersions: releases,
+	}
+}
+
+async function openCfInstallModal(mod: CfMod, specificFile?: CfFile) {
+	const seq = ++installModalRequestSeq
+	const projectType = getProjectTypeForMod(mod)
+
+	detailModalRef.value?.hide()
+
+	installModalMod.value = mod
+	installModalSpecificFile.value = specificFile ?? null
+	installModalProjectInfo.value = {
+		title: mod.name,
+		iconUrl: mod.logo?.thumbnailUrl || mod.logo?.url || null,
+		link: '',
+		owner:
+			mod.authors.length > 0
+				? {
+						name: mod.authors.map((a) => a.name).join(', '),
+						link: () => openExternalPage(mod.links?.websiteUrl),
+					}
+				: null,
+	}
+
+	const initialFiles = specificFile ? [specificFile] : mod.latestFiles
+	const initialCompat = extractModalCompatibility(initialFiles, projectType)
+	installModalFiles.value = initialFiles
+	installModalCompatibleLoaders.value = initialCompat.compatibleLoaders
+	installModalGameVersions.value = initialCompat.gameVersions
+	installModalReleaseGameVersions.value = initialCompat.releaseGameVersions
+
+	const selectedLoaderSlug =
+		selectedFilters.value.filter((f) => f.type === 'loader').length === 1
+			? selectedFilters.value.find((f) => f.type === 'loader')?.option ?? null
+			: null
+	installModalPreferredLoader.value =
+		selectedLoaderSlug && initialCompat.compatibleLoaders.includes(selectedLoaderSlug)
+			? selectedLoaderSlug
+			: null
+	installModalPreferredGameVersion.value =
+		singleGameVersionFilter.value &&
+		initialCompat.gameVersions.includes(singleGameVersionFilter.value)
+			? singleGameVersionFilter.value
+			: null
+
+	installModalInstances.value = []
+	installModalDefaultTab.value = 'existing'
+	installModalLoading.value = true
+
+	await nextTick()
+	installModalRef.value?.show()
+
+	try {
+		const filesPromise = specificFile
+			? Promise.resolve([specificFile])
+			: queryClient
+					.fetchQuery({
+						queryKey: ['cf-mod-files', mod.id, '', 0, 50],
+						queryFn: () =>
+							cfGetModFiles({
+								modId: mod.id,
+								index: 0,
+								pageSize: 50,
+							}),
+						staleTime: 5 * 60_000,
+					})
+					.then((res) => res.data)
+
+		const [fetchedFiles] = await Promise.all([filesPromise, refreshInstancesList()])
+		if (seq !== installModalRequestSeq) return
+
+		const candidateFiles = fetchedFiles.length > 0 ? fetchedFiles : mod.latestFiles
+		installModalFiles.value = candidateFiles
+
+		const resolvedCompat = extractModalCompatibility(candidateFiles, projectType)
+		installModalCompatibleLoaders.value = resolvedCompat.compatibleLoaders
+		installModalGameVersions.value = resolvedCompat.gameVersions
+		installModalReleaseGameVersions.value = resolvedCompat.releaseGameVersions
+
+		if (
+			selectedLoaderSlug &&
+			resolvedCompat.compatibleLoaders.includes(selectedLoaderSlug)
+		) {
+			installModalPreferredLoader.value = selectedLoaderSlug
+		}
+		if (
+			singleGameVersionFilter.value &&
+			resolvedCompat.gameVersions.includes(singleGameVersionFilter.value)
+		) {
+			installModalPreferredGameVersion.value = singleGameVersionFilter.value
+		}
+
+		const nextInstances: ContentInstallInstance[] = instances.value.map((inst) => ({
+			id: inst.id,
+			name: inst.name,
+			iconUrl: getInstanceIconUrl(inst.icon_path),
+			installed: false,
+			compatible: candidateFiles.some((file) =>
+				isCfFileCompatible(file, inst.game_version, inst.loader, projectType),
+			),
+			installing: false,
+		}))
+		installModalInstances.value = nextInstances
+		installModalDefaultTab.value = nextInstances.some((i) => i.compatible && !i.installed)
+			? 'existing'
+			: 'new'
+	} catch (error) {
+		if (seq !== installModalRequestSeq) return
+		reportCfError(m.value.notifFilesErrorTitle, error)
+		if (isAuthError(error)) {
+			installModalRef.value?.hide()
+			await loadKeyStatusAndInstances()
+		}
+	} finally {
+		if (seq === installModalRequestSeq) {
+			installModalLoading.value = false
+		}
+	}
+}
+
+async function handleCfModalInstallToInstance(inst: ContentInstallInstance) {
+	const mod = installModalMod.value
+	if (!mod) return
+	const fullInst = instances.value.find((item) => item.id === inst.id)
+	const storeInst = installModalInstances.value.find((item) => item.id === inst.id)
+	if (!fullInst) return
+
+	const projectType = getProjectTypeForMod(mod)
+	const targetFile =
+		installModalSpecificFile.value ??
+		pickBestCfFile(installModalFiles.value, fullInst.game_version, fullInst.loader, projectType)
+	if (!targetFile) {
+		addNotification({
+			title: m.value.notifNoMatchingFilesTitle,
+			text: `${mod.name}: ${m.value.notifNoMatchingFilesText}`,
+			type: 'warning',
+		})
+		return
+	}
+
+	if (storeInst) storeInst.installing = true
+	try {
+		const res = await cfInstallModFile(inst.id, mod.id, targetFile.id)
+		const pendingBlocked = res.blockedFiles?.length
+			? res.blockedFiles
+			: res.blockedFile
+				? [res.blockedFile]
+				: []
+		const extra = formatInstallExtra(res.installedDependencies, res.mirroredFromModrinth)
+
+		if (storeInst) {
+			storeInst.installed = true
+			storeInst.installing = false
+		}
+
+		if (res.installedPath) {
+			addNotification({
+				title: m.value.notifModInstalledTitle,
+				text: isRu.value
+					? `${res.fileName} добавлен в "${fullInst.name}"${extra}.`
+					: `Installed ${res.fileName} to "${fullInst.name}"${extra}.`,
+				type: 'success',
+			})
+		}
+
+		if (pendingBlocked.length > 0) {
+			installModalRef.value?.hide()
+			const summary = isRu.value
+				? `${pendingBlocked.length} файл(ов) для "${mod.name}" требуют скачивания в браузере:`
+				: `${pendingBlocked.length} file(s) for "${mod.name}" require browser download:`
+			openBlockedFilesWorkflow(inst.id, pendingBlocked, summary)
+		}
+	} catch (error) {
+		if (storeInst) storeInst.installing = false
+		reportCfError(m.value.notifInstallErrorTitle, error)
+		if (isAuthError(error)) {
+			installModalRef.value?.hide()
+			await loadKeyStatusAndInstances()
+		}
+	}
+}
+
+async function handleCfModalCreateAndInstall(data: {
+	name: string
+	iconPath: string | null
+	iconPreviewUrl: string | null
+	loader: string
+	gameVersion: string
+}) {
+	const mod = installModalMod.value
+	if (!mod) return
+
+	const projectType = getProjectTypeForMod(mod)
+	const targetFile =
+		installModalSpecificFile.value ??
+		pickBestCfFile(installModalFiles.value, data.gameVersion, data.loader, projectType)
+	if (!targetFile) {
+		addNotification({
+			title: m.value.notifNoMatchingFilesTitle,
+			text: `${mod.name}: ${m.value.notifNoMatchingFilesText}`,
+			type: 'warning',
+		})
+		return
+	}
+
+	const cfLoaderId = projectType === 'mod' ? (CF_LOADER_MAP[data.loader] ?? null) : null
+	installingModId.value = mod.id
+	installingFileId.value = targetFile.id
+	try {
+		const res = await cfInstallModToNewInstance(
+			mod.id,
+			targetFile.id,
+			data.name,
+			data.gameVersion,
+			cfLoaderId,
+		)
+		await refreshInstancesList(true)
+		const extra = formatInstallExtra(res.installedDependencies, res.mirroredFromModrinth)
+
+		if (res.blockedFiles.length > 0) {
+			const summary = isRu.value
+				? `Инстанс "${res.instanceName}" создан (установлено: ${res.installedFiles}${extra}), но ${res.blockedFiles.length} файл(ов) автор запретил скачивать напрямую:`
+				: `Instance "${res.instanceName}" created (${res.installedFiles} installed${extra}), but ${res.blockedFiles.length} file(s) disabled third-party downloads:`
+			openBlockedFilesWorkflow(res.instanceId, res.blockedFiles, summary)
+		} else {
+			addNotification({
+				title: m.value.notifModNewInstanceTitle,
+				text: isRu.value
+					? `Создан "${res.instanceName}" и установлен "${mod.name}"${extra}.`
+					: `Created "${res.instanceName}" and installed "${mod.name}"${extra}.`,
+				type: 'success',
+			})
+		}
+	} catch (error) {
+		reportCfError(m.value.notifInstallErrorTitle, error)
+		if (isAuthError(error)) {
+			await loadKeyStatusAndInstances()
+		}
+	} finally {
+		installingModId.value = null
+		installingFileId.value = null
+	}
+}
+
+function handleCfModalNavigate(inst: ContentInstallInstance) {
+	installModalRef.value?.hide()
+	void router.push(`/instance/${encodeURIComponent(inst.id)}`)
+}
+
+async function installModProject(mod: CfMod, specificFile?: CfFile) {
+	const projectType = getProjectTypeForMod(mod)
+	if (projectType !== 'modpack' && !lockedInstance.value) {
+		void openCfInstallModal(mod, specificFile)
+		return
+	}
+
+	let targetFileId = specificFile?.id
 	if (!targetFileId) {
 		try {
-			const gameVersion = singleGameVersionFilter.value
-			const modLoaderType = singleLoaderFilter.value
+			const gameVersion =
+				projectType === 'modpack' ? singleGameVersionFilter.value : null
+			const modLoaderType =
+				projectType === 'modpack' ? singleLoaderFilter.value : null
 			const filesRes = await queryClient.fetchQuery({
-				queryKey: ['cf-mod-files', mod.id, gameVersion ?? '', modLoaderType ?? 0, 30],
+				queryKey: ['cf-mod-files', mod.id, gameVersion ?? '', modLoaderType ?? 0, 50],
 				queryFn: () =>
 					cfGetModFiles({
 						modId: mod.id,
 						gameVersion,
 						modLoaderType,
 						index: 0,
-						pageSize: 30,
+						pageSize: 50,
 					}),
 				staleTime: 5 * 60_000,
 			})
-			const bestFile = filesRes.data[0] ?? mod.latestFiles[0]
+			const candidateFiles = filesRes.data.length > 0 ? filesRes.data : mod.latestFiles
+			const bestFile =
+				projectType === 'modpack'
+					? candidateFiles[0]
+					: lockedInstance.value
+						? pickBestCfFile(
+								candidateFiles,
+								lockedInstance.value.game_version,
+								lockedInstance.value.loader,
+								projectType,
+							)
+						: candidateFiles[0]
 			if (!bestFile) {
 				addNotification({
 					title: m.value.notifNoMatchingFilesTitle,
@@ -1257,7 +1614,7 @@ async function installModProject(mod: CfMod, specificFileId?: number) {
 	installingFileId.value = targetFileId
 
 	try {
-		if (mod.classId === CF_CLASS_MODPACKS || currentType.value === 'modpack') {
+		if (projectType === 'modpack') {
 			const targetPackName = customInstanceName.value.trim() || mod.name
 			detailModalRef.value?.hide()
 			addNotification({
@@ -1269,7 +1626,7 @@ async function installModProject(mod: CfMod, specificFileId?: number) {
 			})
 			const res = await cfInstallModpack(mod.id, targetFileId, targetPackName)
 			const extra = formatInstallExtra(res.installedDependencies, res.mirroredFromModrinth)
-			await refreshInstancesList(res.instanceId, true)
+			await refreshInstancesList(true)
 
 			if (res.blockedFiles.length > 0) {
 				const summary = isRu.value
@@ -1291,38 +1648,9 @@ async function installModProject(mod: CfMod, specificFileId?: number) {
 			return
 		}
 
-		if (selectedInstanceId.value === NEW_INSTANCE_OPTION || !selectedInstanceId.value) {
-			const res = await cfInstallModToNewInstance(
-				mod.id,
-				targetFileId,
-				mod.name,
-				selectedGameVersions.value[0] ?? null,
-				currentType.value === 'mod' ? (selectedLoaders.value[0] ?? null) : null,
-			)
-			await refreshInstancesList(res.instanceId, true)
-
-			const extra = formatInstallExtra(res.installedDependencies, res.mirroredFromModrinth)
-			detailModalRef.value?.hide()
-
-			if (res.blockedFiles.length > 0) {
-				const summary = isRu.value
-					? `Инстанс "${res.instanceName}" создан (установлено: ${res.installedFiles}${extra}), но ${res.blockedFiles.length} файл(ов) автор запретил скачивать напрямую:`
-					: `Instance "${res.instanceName}" created (${res.installedFiles} installed${extra}), but ${res.blockedFiles.length} file(s) disabled third-party downloads:`
-				openBlockedFilesWorkflow(res.instanceId, res.blockedFiles, summary)
-			} else {
-				addNotification({
-					title: m.value.notifModNewInstanceTitle,
-					text: isRu.value
-						? `Создан "${res.instanceName}" и установлен "${mod.name}"${extra}.`
-						: `Created "${res.instanceName}" and installed "${mod.name}"${extra}.`,
-					type: 'success',
-				})
-			}
-			return
-		}
-
-		const targetInstId = selectedInstanceId.value
-		const res = await cfInstallModFile(targetInstId, mod.id, targetFileId)
+		const targetInst = lockedInstance.value
+		if (!targetInst) return
+		const res = await cfInstallModFile(targetInst.id, mod.id, targetFileId)
 		const pendingBlocked = res.blockedFiles?.length
 			? res.blockedFiles
 			: res.blockedFile
@@ -1334,17 +1662,18 @@ async function installModProject(mod: CfMod, specificFileId?: number) {
 			addNotification({
 				title: m.value.notifModInstalledTitle,
 				text: isRu.value
-					? `${res.fileName} добавлен в "${selectedInstanceLabel.value}"${extra}.`
-					: `Installed ${res.fileName} to "${selectedInstanceLabel.value}"${extra}.`,
+					? `${res.fileName} добавлен в "${targetInst.name}"${extra}.`
+					: `Installed ${res.fileName} to "${targetInst.name}"${extra}.`,
 				type: 'success',
 			})
 		}
 
 		if (pendingBlocked.length > 0) {
+			detailModalRef.value?.hide()
 			const summary = isRu.value
 				? `${pendingBlocked.length} файл(ов) для "${mod.name}" требуют скачивания в браузере:`
 				: `${pendingBlocked.length} file(s) for "${mod.name}" require browser download:`
-			openBlockedFilesWorkflow(targetInstId, pendingBlocked, summary)
+			openBlockedFilesWorkflow(targetInst.id, pendingBlocked, summary)
 		}
 	} catch (error) {
 		reportCfError(m.value.notifInstallErrorTitle, error)
@@ -1438,29 +1767,13 @@ async function installModProject(mod: CfMod, specificFileId?: number) {
 				<SortAscIcon v-else aria-hidden="true" />
 			</IconButton>
 
-			<template v-if="currentType !== 'modpack'">
-				<Combobox
-					:model-value="selectedInstanceId"
-					:options="instanceComboboxOptions"
-					trigger-type="base"
-					class="!w-[19rem] min-w-max max-w-full"
-					@update:model-value="handleTargetInstanceChange"
-				>
-					<template #prefix>
-						<span class="font-semibold text-primary">{{ m.targetPrefix }}</span>
-					</template>
-				</Combobox>
-
-				<IconButton
-					v-tooltip="m.refreshInstancesTooltip"
-					type="quiet"
-					:label="m.refreshInstancesTooltip"
-					:loading="refreshingInstances"
-					@click="refreshInstancesList(undefined, true)"
-				>
-					<RefreshCwIcon aria-hidden="true" />
-				</IconButton>
-			</template>
+			<TagItem
+				v-if="currentType !== 'modpack' && lockedInstance"
+				:action="clearLockedInstance"
+			>
+				<XIcon />
+				{{ m.targetInstancePrefix }} {{ lockedInstance.name }}
+			</TagItem>
 
 			<Button v-if="hasActiveFilters" size="sm" type="outlined" @click="resetFilters">
 				{{ m.resetFilters }}
@@ -1493,16 +1806,6 @@ async function installModProject(mod: CfMod, specificFileId?: number) {
 				<XIcon />
 				{{ chip.label }}
 			</TagItem>
-		</div>
-
-		<div
-			v-if="currentType !== 'modpack' && selectedInstanceId === NEW_INSTANCE_OPTION"
-			class="flex items-center gap-2 rounded-xl bg-bg-raised border border-solid border-surface-4 px-3.5 py-2 text-xs text-secondary"
-		>
-			<PlusIcon class="size-3.5 text-brand shrink-0" aria-hidden="true" />
-			<span>
-				{{ instances.length === 0 ? m.newInstanceHintEmpty : m.newInstanceHintChosen }}
-			</span>
 		</div>
 
 		<!-- Results Section with Smooth Transition (uses native ProjectCardList & ProjectCard) -->
@@ -1656,11 +1959,11 @@ async function installModProject(mod: CfMod, specificFileId?: number) {
 								color="brand"
 								:loading="installingFileId === file.id"
 								:disabled="installingModId !== null"
-								@click="installModProject(activeMod, file.id)"
+								@click="installModProject(activeMod, file)"
 							>
 								<DownloadIcon class="size-4" aria-hidden="true" />
 								{{
-									currentType === 'modpack' || selectedInstanceId === NEW_INSTANCE_OPTION
+									currentType === 'modpack' || activeMod.classId === CF_CLASS_MODPACKS
 										? m.createInstallBtn
 										: m.installBtn
 								}}
@@ -1735,6 +2038,24 @@ async function installModProject(mod: CfMod, specificFileId?: number) {
 				</div>
 			</div>
 		</NewModal>
+
+		<!-- Instance Picker Modal (matches Modrinth ContentInstallModal) -->
+		<ContentInstallModal
+			ref="installModalRef"
+			:instances="installModalInstances"
+			:loaders="ALL_INSTALL_LOADERS"
+			:compatible-loaders="installModalCompatibleLoaders"
+			:game-versions="installModalGameVersions"
+			:release-game-versions="installModalReleaseGameVersions"
+			:loading="installModalLoading"
+			:default-tab="installModalDefaultTab"
+			:preferred-loader="installModalPreferredLoader"
+			:preferred-game-version="installModalPreferredGameVersion"
+			:project-info="installModalProjectInfo"
+			@install="handleCfModalInstallToInstance"
+			@create-and-install="handleCfModalCreateAndInstall"
+			@navigate="handleCfModalNavigate"
+		/>
 
 		<Teleport v-if="sidebarReady && curseforgeRouteActive" to="#sidebar-teleport-target">
 			<div class="flex flex-col">
