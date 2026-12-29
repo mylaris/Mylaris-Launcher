@@ -636,7 +636,7 @@ async function setEnabledFor(id: string, side: ContentSide, enabled: boolean) {
 					v-tooltip="busyMessage ?? formatMessage(commonMessages.updateButton)"
 					:aria-label="formatMessage(commonMessages.updateButton)"
 					type="quiet"
-					color="green"
+					color="brand"
 					:disabled="isBusy || !!updateAllFlow?.loading"
 					interaction="filled"
 					@click="updateAllFlow?.promptUpdate(selectedItems)"

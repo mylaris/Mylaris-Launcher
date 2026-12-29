@@ -18,7 +18,7 @@
 							: formatMessage(commonMessages.installButton)
 					"
 					type="quiet"
-					color="green"
+					color="brand"
 					:label="
 						serverSelectedVersionId === version.id
 							? formatMessage(commonMessages.selectedLabel)

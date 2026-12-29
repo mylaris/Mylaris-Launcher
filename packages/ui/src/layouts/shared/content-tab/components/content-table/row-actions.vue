@@ -106,7 +106,7 @@ const deleteLabel = computed(() =>
 				v-else-if="actions.has('update') && row.hasUpdate"
 				v-tooltip="actionLabel(formatMessage(commonMessages.updateButton))"
 				type="quiet"
-				color="green"
+				color="brand"
 				:label="actionLabel(formatMessage(commonMessages.updateButton))"
 				:disabled="disabled"
 				interaction="filled"

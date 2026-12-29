@@ -41,7 +41,7 @@ const inactiveTextClasses: Record<TabFrameSize, string> = {
 }
 
 const activeTextClasses: Record<TabFrameColor, string> = {
-	brand: 'text-brand [.light-mode_&]:text-[#118741] [.light_&]:text-[#118741]',
+	brand: 'text-brand',
 	green: 'text-green [.light-mode_&]:text-[#118741] [.light_&]:text-[#118741]',
 	neutral: 'text-contrast',
 }
@@ -208,7 +208,7 @@ watch(
 }
 
 :is(.light-mode, .light) .tab-frame .tab-frame-active {
-	background-color: #d1f7e1;
+	background-color: color-mix(in srgb, var(--tab-frame-color) 20%, var(--surface-3));
 }
 
 .tab-frame[data-color='neutral'] .tab-frame-active {
