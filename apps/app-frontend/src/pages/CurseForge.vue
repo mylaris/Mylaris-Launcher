@@ -1,11 +1,9 @@
 <script setup lang="ts">
 import {
-	CheckIcon,
 	CompassIcon,
 	CurseForgeIcon,
 	DownloadIcon,
 	ExternalIcon,
-	KeyIcon,
 	MoreVerticalIcon,
 	PackageIcon,
 	PlusIcon,
@@ -13,7 +11,6 @@ import {
 	SearchIcon,
 	SortAscIcon,
 	SortDescIcon,
-	TrashIcon,
 	XCircleIcon,
 	XIcon,
 	getLoaderIcon,
@@ -67,7 +64,6 @@ import {
 	type CfKeyStatus,
 	type CfMod,
 	cfSearch,
-	cfSetApiKey,
 } from '@/helpers/curseforge'
 import { getCurseForgeCategoryIcon } from '@/helpers/curseforge-icons'
 import { instanceKeys, instanceListQueryOptions } from '@/features/instances/queries'
@@ -80,9 +76,6 @@ import { useRootBreadcrumb } from '@/shared/breadcrumbs'
 type CfProjectType = 'modpack' | 'mod' | 'resourcepack' | 'shader'
 
 const NEW_INSTANCE_OPTION = '__new__'
-const CF_FULL_KEY_PATTERN = /\$2a\$10\$[A-Za-z0-9./$+=_-]{50,65}/
-const CF_PARTIAL_KEY_PATTERN = /\$2a\$10\$[A-Za-z0-9./$+=_-]{10,49}/
-const CF_CONSOLE_URL = 'https://console.curseforge.com/#/api-keys'
 
 const route = useRoute()
 const router = useRouter()
@@ -115,26 +108,9 @@ const messagesRu = {
 	},
 	syncPacks: 'Синхронизировать паки',
 	desktopShortcut: 'Ярлык на рабочий стол',
-	apiKeyConnected: 'Ключ:',
-	apiKeyReady: 'подключен',
-	apiKeyConfigure: 'Подключить ключ',
-	keyCardManageTitle: 'Управление API-ключом CurseForge',
-	keyCardSetupTitle: 'Подключение CurseForge API',
-	keyCardManageDesc: 'Ключ проверен через поиск CurseForge и активен. Источник:',
-	keyCardSetupDesc:
-		'CurseForge требует личный бесплатный API-ключ. Откройте консоль, нажмите именно иконку копирования (два квадрата) рядом с ключом и вернитесь в лаунчер.',
-	hideBtn: 'Скрыть',
-	step1: 'Нажмите «Открыть консоль CurseForge» и войдите в аккаунт',
-	step2: 'Нажмите иконку копирования справа от ключа (не выделяйте поле мышью — там показана лишь часть строки)',
-	step3: 'Вернитесь сюда или нажмите Ctrl+V — ключ проверится сам',
-	waitingKeyBanner:
-		'Ожидаем копирования ключа из CurseForge Console... После возврата в окно ключ подключится автоматически.',
-	keyErrorTitle: 'Ошибка проверки ключа',
-	openConsoleBtn: 'Открыть консоль CurseForge',
-	pasteClipboardBtn: 'Вставить из буфера и подключить',
-	deleteKeyBtn: 'Удалить ключ',
-	manualKeyPlaceholder: 'Или вставьте полный 60-символьный ключ ($2a$10$...)',
-	saveCheckBtn: 'Проверить и сохранить',
+	missingKeyTitle: 'Ключ CurseForge не встроен в сборку',
+	missingKeyDesc:
+		'Эта сборка была скомпилирована без переменной окружения CURSEFORGE_API_KEY. Скачайте официальный релиз Mylaris Launcher или пересоберите проект с заданным CURSEFORGE_API_KEY.',
 	searchPlaceholderPrefix: 'Поиск в CurseForge:',
 	sortPrefix: 'Сортировка:',
 	sortOrderDesc: 'По убыванию',
@@ -147,7 +123,7 @@ const messagesRu = {
 	filterLoadingCategories: 'Загрузка категорий...',
 	filterMaxVersionsHint: 'CurseForge позволяет выбрать до 4 версий одновременно.',
 	filterMaxCategoriesHint: 'CurseForge позволяет выбрать до 10 категорий одновременно.',
-	filterConfigureKeyHint: 'Подключите API-ключ, чтобы загрузить категории CurseForge.',
+	filterConfigureKeyHint: 'API-ключ CurseForge не задан в этой сборке.',
 	clearAllFilters: 'Сбросить все фильтры',
 	newInstanceOption: '+ Создать новый инстанс автоматически',
 	refreshInstancesTooltip: 'Обновить список инстансов',
@@ -187,20 +163,10 @@ const messagesRu = {
 		kb: 'КБ',
 		b: 'Б',
 	},
-	notifKeyAutoTitle: 'Ключ CurseForge подключен автоматически',
-	notifKeyManualTitle: 'Ключ CurseForge подключен',
-	notifKeySavedText: 'Ключ проверен через поиск CurseForge и готов к работе.',
-	notifKeyRemovedTitle: 'Ключ CurseForge отключен',
-	notifKeyRemovedText: 'Сохраненный API-ключ удален.',
-	notifKeyErrorTitle: 'Не удалось подключить ключ CurseForge',
+	notifKeyErrorTitle: 'Ошибка проверки статуса CurseForge API',
 	notifSearchErrorTitle: 'Ошибка поиска CurseForge',
 	notifFilesErrorTitle: 'Ошибка загрузки списка файлов',
 	notifInstallErrorTitle: 'Ошибка установки из CurseForge',
-	notifPartialKeyError:
-		'Ключ скопирован не полностью (выделена только видимая часть поля). Нажмите иконку копирования (два квадрата справа) в консоли CurseForge.',
-	notifClipboardEmpty:
-		'В буфере обмена не найден полный API-ключ CurseForge ($2a$10$...). Нажмите кнопку копирования в консоли CurseForge.',
-	notifClipboardDenied: 'Не удалось прочитать буфер обмена автоматически. Нажмите Ctrl+V в поле ключа.',
 	notifNoMatchingFilesTitle: 'Подходящие файлы не найдены',
 	notifNoMatchingFilesText: 'Откройте «Файлы» или сбросьте фильтры.',
 	notifPackInstalledTitle: 'Сборка установлена',
@@ -246,26 +212,9 @@ const messagesEn = {
 	},
 	syncPacks: 'Sync Packs',
 	desktopShortcut: 'Desktop Shortcut',
-	apiKeyConnected: 'Key:',
-	apiKeyReady: 'active',
-	apiKeyConfigure: 'Connect API Key',
-	keyCardManageTitle: 'Manage CurseForge API Key',
-	keyCardSetupTitle: 'Connect CurseForge API',
-	keyCardManageDesc: 'API key is verified against CurseForge search and active. Source:',
-	keyCardSetupDesc:
-		'CurseForge requires a free personal API key. Open the console, click the Copy icon (two squares) next to the key — do not drag-select the truncated box — and return here.',
-	hideBtn: 'Hide',
-	step1: 'Click "Open CurseForge Console" and sign in to your account',
-	step2: 'Click the Copy icon on the right of the key (the text input only displays part of the key)',
-	step3: 'Switch back here or press Ctrl+V — the key will verify automatically',
-	waitingKeyBanner:
-		'Waiting for API key from CurseForge Console... Switch back to this window after copying to connect automatically.',
-	keyErrorTitle: 'API key verification failed',
-	openConsoleBtn: 'Open CurseForge Console',
-	pasteClipboardBtn: 'Paste from clipboard & connect',
-	deleteKeyBtn: 'Remove Key',
-	manualKeyPlaceholder: 'Or paste full 60-character key ($2a$10$...)',
-	saveCheckBtn: 'Verify & Save',
+	missingKeyTitle: 'CurseForge API key is missing in this build',
+	missingKeyDesc:
+		'This build was compiled without CURSEFORGE_API_KEY. Download an official Mylaris Launcher release or rebuild with CURSEFORGE_API_KEY set.',
 	searchPlaceholderPrefix: 'Search CurseForge',
 	sortPrefix: 'Sort:',
 	sortOrderDesc: 'Descending',
@@ -278,7 +227,7 @@ const messagesEn = {
 	filterLoadingCategories: 'Loading categories...',
 	filterMaxVersionsHint: 'CurseForge allows up to 4 versions at once.',
 	filterMaxCategoriesHint: 'CurseForge allows up to 10 categories at once.',
-	filterConfigureKeyHint: 'Connect an API key to load CurseForge categories.',
+	filterConfigureKeyHint: 'CurseForge API key is not configured in this build.',
 	clearAllFilters: 'Clear all filters',
 	newInstanceOption: '+ Create new instance automatically',
 	refreshInstancesTooltip: 'Refresh instances',
@@ -318,20 +267,10 @@ const messagesEn = {
 		kb: 'KB',
 		b: 'B',
 	},
-	notifKeyAutoTitle: 'CurseForge API key connected automatically',
-	notifKeyManualTitle: 'CurseForge API key connected',
-	notifKeySavedText: 'Verified against CurseForge search API and ready to browse.',
-	notifKeyRemovedTitle: 'CurseForge API key cleared',
-	notifKeyRemovedText: 'Saved API key was removed.',
-	notifKeyErrorTitle: 'Could not connect CurseForge API key',
+	notifKeyErrorTitle: 'Failed to check CurseForge API status',
 	notifSearchErrorTitle: 'CurseForge search error',
 	notifFilesErrorTitle: 'Could not load project files',
 	notifInstallErrorTitle: 'CurseForge install failed',
-	notifPartialKeyError:
-		'Incomplete key copied (only the visible portion of the input box was selected). Use the Copy icon button in CurseForge Console.',
-	notifClipboardEmpty:
-		'No full CurseForge API key ($2a$10$...) found in clipboard. Click the Copy button in CurseForge Console.',
-	notifClipboardDenied: 'Could not read clipboard automatically. Press Ctrl+V in the key field.',
 	notifNoMatchingFilesTitle: 'No matching files found',
 	notifNoMatchingFilesText: 'Open Files or reset filters.',
 	notifPackInstalledTitle: 'Modpack installed',
@@ -426,19 +365,6 @@ const selectedCategoryTab = computed<CfProjectType>({
 
 const headerMoreActions = computed<ButtonMenuOption[]>(() => [
 	{
-		id: 'cf-api-key',
-		label: keyStatus.value.configured
-			? isRu.value
-				? 'API-ключ CurseForge'
-				: 'CurseForge API key'
-			: m.value.apiKeyConfigure,
-		icon: KeyIcon,
-		action: () => {
-			showKeySettings.value = !showKeySettings.value
-		},
-	},
-	{ type: 'divider' },
-	{
 		id: 'sync-packs',
 		label: m.value.syncPacks,
 		icon: RefreshCwIcon,
@@ -467,13 +393,6 @@ const currentClassId = computed(
 )
 
 const keyStatus = ref<CfKeyStatus>({ configured: false, source: 'none', maskedKey: null })
-const apiKeyInput = ref('')
-const showKeySettings = ref(false)
-const savingKey = ref(false)
-const keyError = ref<string | null>(null)
-const awaitingConsoleReturn = ref(false)
-const lastRejectedKey = ref<string | null>(null)
-const checkingClipboard = ref(false)
 
 const searchQuery = ref('')
 const selectedFilters = ref<FilterValue[]>([])
@@ -794,15 +713,6 @@ watch(
 	},
 )
 
-function extractFullCfKey(text: string): string | null {
-	const match = text.match(CF_FULL_KEY_PATTERN)
-	return match ? match[0] : null
-}
-
-function hasPartialCfKey(text: string): boolean {
-	return !CF_FULL_KEY_PATTERN.test(text) && CF_PARTIAL_KEY_PATTERN.test(text)
-}
-
 function errorMessageOf(error: unknown): string {
 	let raw = ''
 	if (error instanceof Error) raw = error.message
@@ -944,7 +854,6 @@ async function loadKeyStatusAndInstances() {
 	try {
 		const [status] = await Promise.all([cfGetApiKeyStatus(), refreshInstancesList()])
 		keyStatus.value = status
-		showKeySettings.value = !status.configured
 		if (!status.configured) {
 			results.value = []
 			totalCount.value = 0
@@ -1005,140 +914,6 @@ async function runSearch() {
 	}
 }
 
-async function saveCandidateApiKey(rawKey: string | null, options: { auto?: boolean } = {}) {
-	if (savingKey.value) return
-	savingKey.value = true
-	keyError.value = null
-
-	try {
-		const status = await cfSetApiKey(rawKey)
-		keyStatus.value = status
-		apiKeyInput.value = ''
-		await Promise.all([
-			queryClient.invalidateQueries({ queryKey: ['cf-search'] }),
-			queryClient.invalidateQueries({ queryKey: ['cf-mod-files'] }),
-			queryClient.invalidateQueries({ queryKey: ['cf-mod-description'] }),
-		])
-
-		if (status.configured) {
-			awaitingConsoleReturn.value = false
-			lastRejectedKey.value = null
-			showKeySettings.value = false
-			addNotification({
-				title: options.auto ? m.value.notifKeyAutoTitle : m.value.notifKeyManualTitle,
-				text: m.value.notifKeySavedText,
-				type: 'success',
-			})
-			pageIndex.value = 0
-			void ensureCategoriesForClass(currentClassId.value)
-			await runSearch()
-		} else {
-			results.value = []
-			totalCount.value = 0
-			showKeySettings.value = true
-			addNotification({
-				title: m.value.notifKeyRemovedTitle,
-				text: m.value.notifKeyRemovedText,
-				type: 'info',
-			})
-		}
-	} catch (error) {
-		const msg = errorMessageOf(error)
-		keyError.value = msg
-		if (rawKey) {
-			lastRejectedKey.value = rawKey.trim()
-		}
-		if (!options.auto) {
-			addNotification({
-				title: m.value.notifKeyErrorTitle,
-				text: msg,
-				type: 'error',
-			})
-		}
-	} finally {
-		savingKey.value = false
-	}
-}
-
-async function handleSaveApiKey() {
-	const raw = apiKeyInput.value.trim()
-	if (raw && hasPartialCfKey(raw)) {
-		keyError.value = m.value.notifPartialKeyError
-		return
-	}
-	await saveCandidateApiKey(raw || null)
-}
-
-async function handleClearApiKey() {
-	apiKeyInput.value = ''
-	keyError.value = null
-	await saveCandidateApiKey(null)
-}
-
-function openCurseForgeConsole() {
-	awaitingConsoleReturn.value = true
-	keyError.value = null
-	void openUrl(CF_CONSOLE_URL)
-}
-
-async function handlePasteFromClipboard(silentIfMissing = false) {
-	if (checkingClipboard.value || savingKey.value) return
-	if (!navigator.clipboard?.readText) {
-		if (!silentIfMissing) {
-			keyError.value = m.value.notifClipboardDenied
-		}
-		return
-	}
-
-	checkingClipboard.value = true
-	try {
-		const clipText = await navigator.clipboard.readText()
-		const matched = extractFullCfKey(clipText)
-		if (!matched) {
-			if (!silentIfMissing) {
-				keyError.value = hasPartialCfKey(clipText)
-					? m.value.notifPartialKeyError
-					: m.value.notifClipboardEmpty
-			}
-			return
-		}
-
-		if (silentIfMissing && matched === lastRejectedKey.value) {
-			return
-		}
-
-		apiKeyInput.value = matched
-		await saveCandidateApiKey(matched, { auto: silentIfMissing })
-	} catch {
-		if (!silentIfMissing) {
-			keyError.value = m.value.notifClipboardDenied
-		}
-	} finally {
-		checkingClipboard.value = false
-	}
-}
-
-function handleWindowFocus() {
-	if (awaitingConsoleReturn.value && !keyStatus.value.configured && !savingKey.value) {
-		void handlePasteFromClipboard(true)
-	}
-}
-
-function handleGlobalPaste(event: ClipboardEvent) {
-	if (keyStatus.value.configured && !showKeySettings.value) return
-	const pasted = event.clipboardData?.getData('text') ?? ''
-	if (hasPartialCfKey(pasted)) {
-		keyError.value = m.value.notifPartialKeyError
-		return
-	}
-	const matched = extractFullCfKey(pasted)
-	if (!matched || matched === lastRejectedKey.value || savingKey.value) return
-
-	event.preventDefault()
-	apiKeyInput.value = matched
-	void saveCandidateApiKey(matched, { auto: true })
-}
-
 async function handleSyncPacks() {
 	if (syncingPacks.value) return
 	syncingPacks.value = true
@@ -1184,8 +959,6 @@ async function handleCreateShortcut() {
 }
 
 onMounted(async () => {
-	window.addEventListener('focus', handleWindowFocus)
-	window.addEventListener('paste', handleGlobalPaste)
 	await nextTick()
 	sidebarReady.value = true
 
@@ -1207,8 +980,6 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
-	window.removeEventListener('focus', handleWindowFocus)
-	window.removeEventListener('paste', handleGlobalPaste)
 	cancelSearchDebounce()
 	stopDownloadsWatcher()
 })
@@ -1600,16 +1371,6 @@ async function installModProject(mod: CfMod, specificFileId?: number) {
 				/>
 
 				<div class="flex items-center gap-2 shrink-0">
-					<Button
-						v-if="!keyStatus.configured"
-						size="sm"
-						type="colored"
-						color="brand"
-						@click="showKeySettings = !showKeySettings"
-					>
-						<KeyIcon class="size-4" aria-hidden="true" />
-						{{ m.apiKeyConfigure }}
-					</Button>
 					<TeleportOverflowMenu
 						type="quiet"
 						:label="isRu ? 'Дополнительные действия' : 'More actions'"
@@ -1630,106 +1391,14 @@ async function installModProject(mod: CfMod, specificFileId?: number) {
 			</div>
 		</div>
 
-		<!-- API Key Onboarding & Settings Card -->
-		<Transition name="cf-fade">
-			<div
-				v-if="showKeySettings || !keyStatus.configured"
-				class="rounded-2xl border border-solid border-surface-5 bg-bg-raised p-4 flex flex-col gap-3"
-			>
-				<div class="flex flex-wrap items-start justify-between gap-4">
-					<div class="flex flex-col gap-1 max-w-3xl">
-						<div class="flex items-center gap-2 text-base font-semibold text-contrast">
-							<KeyIcon class="size-4 text-brand shrink-0" aria-hidden="true" />
-							<span>
-								{{ keyStatus.configured ? m.keyCardManageTitle : m.keyCardSetupTitle }}
-							</span>
-						</div>
-						<p class="m-0 text-sm text-secondary leading-relaxed">
-							<template v-if="keyStatus.configured">
-								{{ m.keyCardManageDesc }} <code>{{ keyStatus.maskedKey }}</code> ({{ keyStatus.source }}).
-							</template>
-							<template v-else>
-								{{ m.keyCardSetupDesc }}
-							</template>
-						</p>
-					</div>
-
-					<Button
-						v-if="keyStatus.configured"
-						size="sm"
-						type="outlined"
-						@click="showKeySettings = false"
-					>
-						{{ m.hideBtn }}
-					</Button>
-				</div>
-
-				<div
-					v-if="awaitingConsoleReturn && !keyStatus.configured"
-					class="rounded-xl border border-solid border-brand/50 bg-brand-highlight px-3.5 py-2.5 text-xs font-medium text-contrast flex items-center gap-2"
-				>
-					<RefreshCwIcon class="size-4 animate-spin text-brand shrink-0" aria-hidden="true" />
-					<span>{{ m.waitingKeyBanner }}</span>
-				</div>
-
-				<Admonition v-if="keyError" type="critical" :header="m.keyErrorTitle">
-					{{ keyError }}
-				</Admonition>
-
-				<div class="flex flex-wrap items-center gap-2">
-					<Button
-						size="sm"
-						type="colored"
-						color="brand"
-						@click="openCurseForgeConsole"
-					>
-						<ExternalIcon class="size-4" aria-hidden="true" />
-						{{ m.openConsoleBtn }}
-					</Button>
-					<Button
-						size="sm"
-						type="outlined"
-						:loading="savingKey"
-						@click="handlePasteFromClipboard(false)"
-					>
-						<KeyIcon class="size-4" aria-hidden="true" />
-						{{ m.pasteClipboardBtn }}
-					</Button>
-					<Button
-						v-if="keyStatus.configured && keyStatus.source === 'settings'"
-						size="sm"
-						type="outlined"
-						color="red"
-						:loading="savingKey"
-						@click="handleClearApiKey"
-					>
-						<TrashIcon class="size-4" aria-hidden="true" />
-						{{ m.deleteKeyBtn }}
-					</Button>
-				</div>
-
-				<div class="flex flex-wrap items-center gap-2 border-0 border-t border-solid border-surface-5 pt-3">
-					<Input
-						v-model="apiKeyInput"
-						type="password"
-						:placeholder="m.manualKeyPlaceholder"
-						wrapper-class="min-w-[260px] flex-1"
-						@keyup.enter="handleSaveApiKey"
-					/>
-					<Button
-						size="sm"
-						type="colored"
-						color="brand"
-						:loading="savingKey"
-						:disabled="!apiKeyInput.trim()"
-						@click="handleSaveApiKey"
-					>
-						<CheckIcon class="size-4" aria-hidden="true" />
-						{{ m.saveCheckBtn }}
-					</Button>
-				</div>
-			</div>
-		</Transition>
+		<!-- Missing build-time API key warning (only shown in custom source builds without CURSEFORGE_API_KEY) -->
+		<Admonition
+			v-if="!keyStatus.configured"
+			type="warning"
+			:header="m.missingKeyTitle"
+		>
+			{{ m.missingKeyDesc }}
+		</Admonition>
 
 		<!-- Native Search Bar (matches BrowsePageLayout) -->
 		<Input

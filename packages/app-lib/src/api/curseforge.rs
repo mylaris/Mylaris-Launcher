@@ -40,15 +40,14 @@ const MAX_SEARCH_OFFSET_PLUS_LIMIT: u32 = 10_000;
 const CONFIG_FILE_NAME: &str = "mylaris_config.json";
 const CF_LINK_FILE_NAME: &str = "mylaris_cf_link.json";
 const CATEGORIES_CACHE_TTL: Duration = Duration::from_secs(30 * 60);
-const KEY_VALIDATION_CACHE_TTL: Duration = Duration::from_secs(10 * 60);
 const SHA1_BLOCKING_THRESHOLD_BYTES: usize = 256 * 1024;
+
+include!(concat!(env!("OUT_DIR"), "/cf_builtin_key.rs"));
 
 static CONFIG_CACHE: OnceLock<tokio::sync::RwLock<Option<MylarisConfig>>> = OnceLock::new();
 static CATEGORIES_CACHE: OnceLock<
     tokio::sync::RwLock<HashMap<u32, (Instant, Vec<CfCategory>)>>,
 > = OnceLock::new();
-static VALIDATED_KEY_CACHE: OnceLock<tokio::sync::RwLock<Option<(String, Instant)>>> =
-    OnceLock::new();
 
 fn config_cache() -> &'static tokio::sync::RwLock<Option<MylarisConfig>> {
     CONFIG_CACHE.get_or_init(|| tokio::sync::RwLock::new(None))
@@ -57,14 +56,6 @@ fn config_cache() -> &'static tokio::sync::RwLock<Option<MylarisConfig>> {
 fn categories_cache()
 -> &'static tokio::sync::RwLock<HashMap<u32, (Instant, Vec<CfCategory>)>> {
     CATEGORIES_CACHE.get_or_init(|| tokio::sync::RwLock::new(HashMap::new()))
-}
-
-fn validated_key_cache() -> &'static tokio::sync::RwLock<Option<(String, Instant)>> {
-    VALIDATED_KEY_CACHE.get_or_init(|| tokio::sync::RwLock::new(None))
-}
-
-fn api_key_fingerprint(api_key: &str) -> String {
-    sha1_smol::Sha1::from(api_key.as_bytes()).hexdigest()
 }
 
 #[derive(Serialize, Deserialize, Default, Clone, Debug)]
@@ -433,14 +424,22 @@ async fn save_config(config: &MylarisConfig) -> crate::Result<()> {
     Ok(())
 }
 
-fn mask_key(key: &str) -> String {
-    let chars: Vec<char> = key.chars().collect();
-    if chars.len() <= 8 {
-        return "****".to_string();
+fn builtin_api_key() -> Option<String> {
+    if CF_BUILTIN_KEY_ENC.is_empty() {
+        return None;
     }
-    let prefix: String = chars[..4].iter().collect();
-    let suffix: String = chars[chars.len() - 4..].iter().collect();
-    format!("{prefix}...{suffix}")
+    let bytes: Vec<u8> = CF_BUILTIN_KEY_ENC
+        .iter()
+        .enumerate()
+        .map(|(i, b)| b ^ CF_BUILTIN_KEY_MASK[i % CF_BUILTIN_KEY_MASK.len()])
+        .collect();
+    let decoded = String::from_utf8(bytes).ok()?;
+    let cleaned = clean_api_key(&decoded);
+    if cleaned.is_empty() {
+        None
+    } else {
+        Some(cleaned)
+    }
 }
 
 /// Normalizes a user-supplied CurseForge API key, extracting `$2a$10$...` tokens
@@ -471,62 +470,7 @@ fn clean_api_key(raw: &str) -> String {
     trimmed.to_string()
 }
 
-enum ApiKeyValidation {
-    Valid,
-    Rejected(String),
-    Transient(String),
-}
-
-async fn check_api_key_online(api_key: &str) -> ApiKeyValidation {
-    if api_key.starts_with("$2a$10$") && api_key.len() < 55 {
-        return ApiKeyValidation::Rejected(format!(
-            "Ключ скопирован не полностью ({} из 60 символов). Нажмите кнопку копирования (два квадрата справа от поля) в консоли CurseForge, а не выделяйте текст мышью.",
-            api_key.len()
-        ));
-    }
-
-    // Validate against `/v1/mods/search` (handled directly by Kestrel) rather than
-    // `/v1/games/432` so edge-cached responses never mask key validity.
-    let url = format!(
-        "{CURSEFORGE_API_BASE}/v1/mods/search?gameId={MINECRAFT_GAME_ID}&pageSize=1"
-    );
-    let response = match REQWEST_CLIENT
-        .get(url)
-        .header("x-api-key", api_key)
-        .header("Accept", "application/json")
-        .send()
-        .await
-    {
-        Ok(resp) => resp,
-        Err(err) => {
-            return ApiKeyValidation::Transient(format!(
-                "Ошибка сети при проверке ключа CurseForge: {err}"
-            ));
-        }
-    };
-
-    let status = response.status();
-    if status.is_success() {
-        return ApiKeyValidation::Valid;
-    }
-
-    let body = response.text().await.unwrap_or_default();
-    if matches!(
-        status,
-        reqwest::StatusCode::UNAUTHORIZED | reqwest::StatusCode::FORBIDDEN
-    ) {
-        return ApiKeyValidation::Rejected(format!(
-            "Ключ CurseForge недействителен или отозван ({status}: {body}). Проверьте или скопируйте ключ заново в console.curseforge.com."
-        ));
-    }
-
-    ApiKeyValidation::Transient(format!(
-        "CurseForge API вернул {status}: {body}"
-    ))
-}
-
 async fn clear_stored_api_key() -> crate::Result<()> {
-    *validated_key_cache().write().await = None;
     let mut config = load_config().await?;
     if config.curseforge_api_key.is_some() {
         config.curseforge_api_key = None;
@@ -536,52 +480,17 @@ async fn clear_stored_api_key() -> crate::Result<()> {
 }
 
 async fn resolve_api_key(
-    validate_stored: bool,
+    _validate_stored: bool,
 ) -> crate::Result<(Option<String>, &'static str)> {
-    let config = load_config().await?;
-    if let Some(key) = config
-        .curseforge_api_key
-        .as_deref()
-        .map(clean_api_key)
-        .filter(|k| !k.is_empty())
-    {
-        if validate_stored {
-            let fingerprint = api_key_fingerprint(&key);
-            let is_cached_valid = validated_key_cache()
-                .read()
-                .await
-                .as_ref()
-                .is_some_and(|(fp, checked_at)| {
-                    *fp == fingerprint
-                        && checked_at.elapsed() < KEY_VALIDATION_CACHE_TTL
-                });
-            if is_cached_valid {
-                return Ok((Some(key), "settings"));
-            }
-
-            match check_api_key_online(&key).await {
-                ApiKeyValidation::Valid => {
-                    *validated_key_cache().write().await =
-                        Some((fingerprint, Instant::now()));
-                    return Ok((Some(key), "settings"));
-                }
-                ApiKeyValidation::Rejected(_) => {
-                    clear_stored_api_key().await?;
-                }
-                ApiKeyValidation::Transient(_) => {
-                    return Ok((Some(key), "settings"));
-                }
-            }
-        } else {
-            return Ok((Some(key), "settings"));
-        }
-    }
-
     if let Ok(key) = std::env::var("CURSEFORGE_API_KEY") {
         let cleaned = clean_api_key(&key);
         if !cleaned.is_empty() {
             return Ok((Some(cleaned), "env"));
         }
+    }
+
+    if let Some(key) = builtin_api_key() {
+        return Ok((Some(key), "builtin"));
     }
 
     if let Some(key) = option_env!("CURSEFORGE_API_KEY") {
@@ -598,51 +507,24 @@ async fn require_api_key() -> crate::Result<String> {
     let (key, _) = resolve_api_key(false).await?;
     key.ok_or_else(|| {
         ErrorKind::InputError(
-            "API-ключ CurseForge не настроен. Откройте console.curseforge.com, скопируйте ключ и подключите его на странице CurseForge.".to_string(),
+            "API-ключ CurseForge не встроен в эту сборку и не задан через переменную окружения CURSEFORGE_API_KEY.".to_string(),
         )
         .into()
     })
 }
 
 pub async fn get_api_key_status() -> crate::Result<CfKeyStatus> {
-    let (key, source) = resolve_api_key(true).await?;
+    let (key, source) = resolve_api_key(false).await?;
     Ok(CfKeyStatus {
         configured: key.is_some(),
         source: source.to_string(),
-        masked_key: key.as_deref().map(mask_key),
+        masked_key: None,
     })
 }
 
-pub async fn set_api_key(api_key: Option<String>) -> crate::Result<CfKeyStatus> {
-    let cleaned = api_key
-        .as_deref()
-        .map(clean_api_key)
-        .filter(|k| !k.is_empty());
-
-    let Some(key) = cleaned else {
-        clear_stored_api_key().await?;
-        return get_api_key_status().await;
-    };
-
-    match check_api_key_online(&key).await {
-        ApiKeyValidation::Valid => {
-            *validated_key_cache().write().await =
-                Some((api_key_fingerprint(&key), Instant::now()));
-        }
-        ApiKeyValidation::Rejected(msg) | ApiKeyValidation::Transient(msg) => {
-            return Err(ErrorKind::InputError(msg).into());
-        }
-    }
-
-    let mut config = load_config().await?;
-    config.curseforge_api_key = Some(key.clone());
-    save_config(&config).await?;
-
-    Ok(CfKeyStatus {
-        configured: true,
-        source: "settings".to_string(),
-        masked_key: Some(mask_key(&key)),
-    })
+pub async fn set_api_key(_api_key: Option<String>) -> crate::Result<CfKeyStatus> {
+    let _ = clear_stored_api_key().await;
+    get_api_key_status().await
 }
 
 async fn decode_cf_json<T: serde::de::DeserializeOwned>(
@@ -656,9 +538,8 @@ async fn decode_cf_json<T: serde::de::DeserializeOwned>(
             || (status == reqwest::StatusCode::FORBIDDEN
                 && body.to_ascii_lowercase().contains("api key"));
         if is_auth_rejection {
-            let _ = clear_stored_api_key().await;
             return Err(ErrorKind::InputError(format!(
-                "Ключ CurseForge недействителен или отозван ({status}: {body}). Скопируйте полный ключ (60 символов) кнопкой копирования в console.curseforge.com."
+                "Встроенный ключ CurseForge отклонен сервером ({status}: {body}). Попробуйте обновить Mylaris Launcher."
             ))
             .into());
         }
