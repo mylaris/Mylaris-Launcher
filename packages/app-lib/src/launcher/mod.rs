@@ -1401,7 +1401,19 @@ pub async fn launch_minecraft(
     let _ = state
         .presence
         .discord_rpc
-        .set_activity(&format!("Playing {}", instance.name), true, &state.pool)
+        .set_presence(
+            crate::state::DiscordPresenceState::Playing(
+                crate::state::DiscordInstancePresence {
+                    instance_name: instance.name.clone(),
+                    game_version: content_set.game_version.clone(),
+                    loader: content_set.loader,
+                    start_timestamp: Utc::now().timestamp(),
+                    extra_running_count: state.process_manager.get_all().len(),
+                },
+            ),
+            true,
+            &state.pool,
+        )
         .await;
 
     let _ = state

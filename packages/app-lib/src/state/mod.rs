@@ -292,6 +292,8 @@ impl State {
                 tracing::error!("Error running discord RPC: {e}");
             }
 
+            DiscordGuard::spawn_reconnect_loop(Arc::clone(state));
+
             let _ = state
                 .presence
                 .friends_socket
