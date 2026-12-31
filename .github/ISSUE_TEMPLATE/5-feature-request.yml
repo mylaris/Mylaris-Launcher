@@ -1,40 +1,29 @@
-name: 💡 Feature request
-description: Suggest an idea
+name: Feature request
+description: Suggest a feature or improvement for Mylaris Launcher.
 type: 'feature'
-
 body:
   - type: checkboxes
     attributes:
-      label: Please confirm the following.
+      label: Please confirm the following
       options:
-        - label: I checked the [existing issues](https://github.com/modrinth/code/issues?q=is%3Aissue) for duplicate feature requests
+        - label: I checked the [existing issues](https://github.com/mylaris/Mylaris-Launcher/issues) for duplicate feature requests
           required: true
-  - type: dropdown
-    id: projects
-    attributes:
-      label: What parts of Modrinth is your feature request related too?
-      multiple: true
-      options:
-        - Modrinth App
-        - Modrinth.com website
-        - Modrinth Hosting
-        - Modrinth API for developers
   - type: textarea
     attributes:
-      label: Is your suggested feature related to a problem? Please describe.
-      description: A clear and concise description of what the problem is. Ex. I'm always frustrated when [...]
+      label: Is your suggested feature related to a problem?
+      description: A clear and concise description of what the problem is.
     validations:
       required: false
   - type: textarea
     attributes:
-      label: Describe the solution you'd like
+      label: Describe the solution you would like
       description: A clear and concise description of what you want to happen.
     validations:
       required: false
   - type: textarea
     attributes:
-      label: Describe alternatives you've considered
-      description: A clear and concise description of any alternative solutions or features you've considered.
+      label: Describe alternatives you have considered
+      description: A clear and concise description of any alternative solutions or features you have considered.
     validations:
       required: false
   - type: textarea

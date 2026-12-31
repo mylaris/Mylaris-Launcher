@@ -1,44 +1,56 @@
 # Mylaris Launcher
 
-A customized fork of Modrinth App featuring built-in CurseForge browsing and modpack updates, pastel-purple and Vencord-style custom CSS themes, a Minecraft Bedrock Edition tab, and instance synchronization.
+Desktop Minecraft launcher built on top of the Modrinth App (`theseus`) with a pastel-purple default theme, Vencord-style custom CSS theming, CurseForge integration, Minecraft Bedrock Edition support, live Original Modrinth App instance sync, and enhanced Discord Rich Presence.
 
-## Download
+## Key Features
 
-Get the latest Windows installer from the Releases page:
+- **Theme System**: Pastel purple default theme plus Vencord-compatible `.theme.css` files, Quick CSS, custom accent colors, and corner radius overrides.
+- **CurseForge Integration**: Browse, filter, install, link, and update CurseForge mods and modpacks alongside Modrinth projects. Official releases embed the build-time CurseForge API key; local dev builds can override it via `CURSEFORGE_API_KEY`.
+- **Minecraft Bedrock Edition Tab**: Launch and manage Bedrock Edition alongside Java instances.
+- **Original Modrinth App Live Sync**: Optional shared folder and live instance synchronization with an existing Modrinth App installation.
+- **Discord Rich Presence**: Displays active instance metadata, timestamps, and auto-reconnects when Discord restarts.
+- **Windows Releases**: Automated NSIS installer builds via GitHub Actions (`.github/workflows/mylaris-release.yml`).
 
-https://github.com/mylaris/Mylaris-Launcher/releases/latest
+## Repository Structure
 
-## Features
+| Path | Description |
+| --- | --- |
+| `apps/app/` | Tauri v2 desktop host (`theseus_gui`), IPC commands, ACLs, icons, and packaging config |
+| `apps/app-frontend/` | Vue 3 + TypeScript + Tailwind frontend |
+| `packages/app-lib/` | Core Rust backend library (`theseus`) |
+| `packages/ui/` | Shared Vue component library (`@modrinth/ui`) |
+| `packages/assets/` | Shared styles, theme variables, and icons (`@modrinth/assets`) |
+| `packages/api-client/` | Shared API client (`@modrinth/api-client`) |
+| `docs-mylaris/` | Mylaris Launcher user and configuration documentation |
 
-- **Modrinth & CurseForge in one place**: Browse and install modpacks, mods, resource packs, and shaders from both Modrinth and CurseForge with no API key setup required in official builds.
-- **Modpack linking & safe updates**: Link existing or installed CurseForge modpacks and update them while keeping saves, options, and user-added mods intact.
-- **Automatic dependency resolution & Modrinth mirroring**: Resolves required dependencies and mirrors restricted files by SHA1 from Modrinth when available, with a `Downloads` watcher fallback.
-- **Custom themes**: Default pastel-purple theme plus Vencord-style `.theme.css` files, Quick CSS, accent color, and corner radius overrides.
-- **Minecraft Bedrock tab**: Integrated Bedrock Edition launcher tab alongside Java instances.
-- **Instance synchronization**: Sync content files and import packs across instances.
+Supporting Rust and JS crates required by the launcher live alongside these directories under `packages/`. Unused upstream monorepo apps (`frontend`, `labrinth`, `docs`, `app-playground`, `meta-generator`) and unrelated packages have been removed.
 
 ## Documentation
 
-User-facing guides live in [`docs-mylaris/`](docs-mylaris/):
-
+- [Themes & Custom CSS](docs-mylaris/themes.md)
 - [CurseForge Integration](docs-mylaris/curseforge.md)
-- [Custom Themes](docs-mylaris/themes.md)
-- [Minecraft Bedrock](docs-mylaris/bedrock.md)
-- [Modrinth Sync](docs-mylaris/modrinth-sync.md)
-- [Original Launcher Sync](docs-mylaris/original-launcher-sync.md)
+- [Minecraft Bedrock Edition](docs-mylaris/bedrock.md)
+- [Original Modrinth App Sync](docs-mylaris/original-launcher-sync.md)
+- [Modrinth Update Sync](docs-mylaris/modrinth-sync.md)
 
-## Building from Source
+## Development
 
-Official releases include a CurseForge API key obfuscated at build time via GitHub Actions Secrets. When building locally, supply your own key through the `CURSEFORGE_API_KEY` environment variable (do not commit it):
+Prerequisites: Node.js `>= 24.15.0`, `pnpm`, Rust toolchain (`rust-toolchain.toml`), Java JDK (for Gradle helper build in `packages/app-lib/java`), and Tauri v2 platform prerequisites.
 
 ```powershell
-$env:SQLX_OFFLINE = "true"
-$env:CURSEFORGE_API_KEY = "your-curseforge-api-key"
-pnpm install --frozen-lockfile
-cd apps/app
-pnpm dlx @tauri-apps/cli@2 build --bundles nsis
+# Install workspace dependencies
+pnpm install
+
+# Frontend typecheck and production bundle
+cd apps/app-frontend
+npx vue-tsc --noEmit
+npx vite build
+
+# Desktop Rust host build
+cd ../..
+cargo build -p theseus_gui
 ```
 
-## License
+## License & Attribution
 
-This repository is a fork of [Modrinth App (`modrinth/code`)](https://github.com/modrinth/code) and follows the repository licenses (GPL-3.0-only for `apps/app`). See [COPYING.md](COPYING.md) for details, including Modrinth branding restrictions.
+Mylaris Launcher is a fork of the open-source [Modrinth App](https://github.com/modrinth/code). Packages are licensed under their respective licenses; see [COPYING.md](COPYING.md) for details, including GPL-3.0-only terms and upstream branding restrictions.

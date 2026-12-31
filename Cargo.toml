@@ -2,32 +2,23 @@
 resolver = "2"
 members = [
   "apps/app",
-  "apps/app-playground",
-  "apps/labrinth",
-  "apps/meta-generator",
   "packages/app-lib",
   "packages/ariadne",
-  "packages/component-derive",
   "packages/minecraft-meta-manifest",
-  "packages/minecraft-meta-model",
   "packages/modrinth-app-analytics-sdk",
   "packages/modrinth-app-analytics-types",
   "packages/modrinth-content-management",
-  "packages/modrinth-log",
   "packages/modrinth-sandbox",
   "packages/modrinth-skin-rendering",
-  "packages/modrinth-util",
-  "packages/neverbounce",
   "packages/path-util",
   "packages/serde-binhum",
   "packages/toasty",
-  "packages/xredis",
 ]
 
 [workspace.package]
 edition = "2024"
 rust-version = "1.95.0"
-repository = "https://github.com/modrinth/code"
+repository = "https://github.com/mylaris/Mylaris-Launcher"
 
 [workspace.dependencies]
 actix-cors = "0.7.2"
@@ -82,7 +73,6 @@ cidre = { version = "0.29.0", default-features = false, features = ["macos_15_0"
 clap = "4.6.7"
 clickhouse = "0.15.3"
 color-thief = "0.2.2"
-component-derive = { path = "packages/component-derive" }
 const_format = "0.2.36"
 core-foundation = "0.10.1"
 core-graphics = "0.25.0"
@@ -160,18 +150,13 @@ lz4_flex = { version = "0.14.0", default-features = false, features = [
   "std",
 ] }
 minecraft-meta-manifest = { path = "packages/minecraft-meta-manifest" }
-minecraft-meta-model = { path = "packages/minecraft-meta-model" }
 modrinth-app-analytics-sdk = { path = "packages/modrinth-app-analytics-sdk" }
 modrinth-app-analytics-types = { path = "packages/modrinth-app-analytics-types" }
 modrinth-content-management = { path = "packages/modrinth-content-management" }
-modrinth-log = { path = "packages/modrinth-log" }
 modrinth-sandbox = { path = "packages/modrinth-sandbox" }
 modrinth-skin-rendering = { path = "packages/modrinth-skin-rendering" }
-modrinth-util = { path = "packages/modrinth-util" }
-muralpay = { path = "packages/muralpay" }
 murmur2 = "0.1.0"
 native-dialog = "0.9.7"
-neverbounce = { path = "packages/neverbounce" }
 notify = { version = "8.2.0", default-features = false }
 notify-debouncer-full = { version = "0.6.0", default-features = false }
 objc2 = "0.6.4"
@@ -243,7 +228,6 @@ smallvec = "1.16.3"
 smol_str = "0.3.7"
 spdx = "0.13.6"
 sqlx = { version = "0.9.0", default-features = false }
-sqlx-tracing = { path = "packages/sqlx-tracing" }
 strum = "0.28.0"
 subtle = "2.6.1"
 syn = { version = "3.0" }
@@ -305,7 +289,6 @@ windows = { version = "=0.61.3", features = ["Wdk_System_SystemServices", "Win32
 windows-core = "=0.61.2"
 winreg = "0.56.0"
 woothee = "0.13.0"
-xredis = { path = "packages/xredis" }
 yaserde = "0.12.0"
 zbus = "6.0.0"
 zip = { version = "9.0.5", default-features = false, features = [
