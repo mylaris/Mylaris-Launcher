@@ -451,7 +451,10 @@ async function setEnabledFor(id: string, side: ContentSide, enabled: boolean) {
 						:types="types"
 						:add-disabled="isBusy || !ctx.canAdd.value"
 						:add-tooltip="addTooltip"
-						:show-update-all="supportsUpdateAll && hasOutdatedItems"
+						:show-update-all="
+							supportsUpdateAll &&
+							(hasOutdatedItems || (Boolean(ctx.openUnifiedUpdateAll) && ctx.items.value.length > 0))
+						"
 						:update-all-disabled="isContentOperating"
 						:refreshing="refreshing"
 						:refresh-disabled="isContentOperating"
@@ -465,7 +468,11 @@ async function setEnabledFor(id: string, side: ContentSide, enabled: boolean) {
 						:new-group-disabled="grouping.creating.value || typeItems.length === 0"
 						@add="ctx.browse(activeType)"
 						@upload="ctx.upload(activeType)"
-						@update-all="updateAllFlow?.promptUpdate(ctx.items.value)"
+						@update-all="
+							ctx.openUnifiedUpdateAll
+								? ctx.openUnifiedUpdateAll()
+								: updateAllFlow?.promptUpdate(ctx.items.value)
+						"
 						@prefetch-update-all="prefetchUpdates(ctx.items.value)"
 						@refresh="refresh"
 						@new-group="createGroupFromSelection"

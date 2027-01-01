@@ -75,6 +75,7 @@ export interface ContentManagerContext {
 		selections: UpdateAllSelection[],
 		onProgress?: (completed: number) => void,
 	) => Promise<void>
+	openUnifiedUpdateAll?: () => void
 	updatesRunInBackground?: boolean
 
 	browse: (type?: ContentType) => void

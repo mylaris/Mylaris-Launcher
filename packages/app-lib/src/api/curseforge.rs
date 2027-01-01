@@ -1177,6 +1177,82 @@ pub fn compute_cf_fingerprint(bytes: &[u8]) -> u32 {
     h
 }
 
+fn contains_bounded_version_token(haystack: &str, token: &str) -> bool {
+    if token.is_empty() {
+        return false;
+    }
+    let bytes = haystack.as_bytes();
+    let mut offset = 0usize;
+    while let Some(rel) = haystack[offset..].find(token) {
+        let start = offset + rel;
+        let end = start + token.len();
+        let before_ok = start == 0
+            || !matches!(bytes[start - 1], b'0'..=b'9' | b'.');
+        let after_ok = end == bytes.len()
+            || !matches!(bytes[end], b'0'..=b'9' | b'.');
+        if before_ok && after_ok {
+            return true;
+        }
+        offset = start + 1;
+    }
+    false
+}
+
+fn filename_targets_other_mc_version(
+    text: &str,
+    target_gv: &str,
+    file_game_versions: &[String],
+) -> bool {
+    if target_gv.is_empty() || contains_bounded_version_token(text, target_gv) {
+        return false;
+    }
+
+    for gv in file_game_versions {
+        if gv != target_gv
+            && gv.starts_with(|c: char| c.is_ascii_digit())
+            && gv.contains('.')
+            && contains_bounded_version_token(text, gv)
+        {
+            return true;
+        }
+    }
+
+    if let Some((major, _)) = target_gv.split_once('.') {
+        let prefix = format!("{major}.");
+        let bytes = text.as_bytes();
+        let mut offset = 0usize;
+        while let Some(rel) = text[offset..].find(&prefix) {
+            let start = offset + rel;
+            let before_ok = start == 0
+                || !matches!(bytes[start - 1], b'0'..=b'9' | b'.');
+            if before_ok {
+                let mut end = start + prefix.len();
+                let mut has_digit = false;
+                while end < bytes.len()
+                    && (bytes[end].is_ascii_digit() || bytes[end] == b'.')
+                {
+                    if bytes[end].is_ascii_digit() {
+                        has_digit = true;
+                    }
+                    end += 1;
+                }
+                while end > start + prefix.len() && bytes[end - 1] == b'.' {
+                    end -= 1;
+                }
+                if has_digit {
+                    let candidate = &text[start..end];
+                    if candidate != target_gv {
+                        return true;
+                    }
+                }
+            }
+            offset = start + 1;
+        }
+    }
+
+    false
+}
+
 fn select_compatible_latest_cf_file<'a>(
     current: &CfFile,
     latest_files: &'a [CfFile],
@@ -1193,9 +1269,18 @@ fn select_compatible_latest_cf_file<'a>(
                     .iter()
                     .any(|v| v.eq_ignore_ascii_case(name))
             });
+            let wrong_mc_in_name = filename_targets_other_mc_version(
+                &f.file_name,
+                game_version,
+                &f.game_versions,
+            ) || filename_targets_other_mc_version(
+                &f.display_name,
+                game_version,
+                &f.game_versions,
+            );
             let is_newer = f.id != current.id
                 && (f.file_date > current.file_date || f.id > current.id);
-            matches_gv && matches_loader && is_newer
+            matches_gv && matches_loader && !wrong_mc_in_name && is_newer
         })
         .collect();
 
@@ -4422,5 +4507,86 @@ mod tests {
         let picked = select_compatible_latest_cf_file(&current, &latest, "1.21.4", Some("Fabric"))
             .unwrap();
         assert_eq!(picked.id, 12);
+    }
+
+    #[test]
+    fn rejects_cross_version_jar_even_when_multi_tagged() {
+        let make_named = |id: u64, name: &str, date: &str, gvs: &[&str]| CfFile {
+            id,
+            mod_id: 1,
+            display_name: name.to_string(),
+            file_name: name.to_string(),
+            release_type: 1,
+            file_date: date.to_string(),
+            file_length: 100,
+            file_fingerprint: 0,
+            download_count: 0,
+            download_url: None,
+            game_versions: gvs.iter().map(|s| (*s).to_string()).collect(),
+            hashes: Vec::new(),
+            dependencies: Vec::new(),
+        };
+
+        let current_263 = make_named(
+            1,
+            "visuality-0.7.15+26.3.jar",
+            "2026-01-01T00:00:00Z",
+            &["26.3", "Fabric"],
+        );
+        let bad_264_multitag = vec![make_named(
+            2,
+            "visuality-0.8.0-26.4.jar",
+            "2026-02-01T00:00:00Z",
+            &["26.3", "26.4", "Fabric"],
+        )];
+        assert!(
+            select_compatible_latest_cf_file(
+                &current_263,
+                &bad_264_multitag,
+                "26.3",
+                Some("Fabric")
+            )
+            .is_none()
+        );
+
+        let good_263 = vec![make_named(
+            3,
+            "visuality-0.7.16+26.3.jar",
+            "2026-02-01T00:00:00Z",
+            &["26.3", "Fabric"],
+        )];
+        assert_eq!(
+            select_compatible_latest_cf_file(
+                &current_263,
+                &good_263,
+                "26.3",
+                Some("Fabric")
+            )
+            .unwrap()
+            .id,
+            3
+        );
+
+        let current_1214 = make_named(
+            10,
+            "mod-1.0.0-1.21.4.jar",
+            "2026-01-01T00:00:00Z",
+            &["1.21.4", "Fabric"],
+        );
+        let bad_1215 = vec![make_named(
+            11,
+            "mod-1.1.0-1.21.5.jar",
+            "2026-02-01T00:00:00Z",
+            &["1.21.4", "1.21.5", "Fabric"],
+        )];
+        assert!(
+            select_compatible_latest_cf_file(
+                &current_1214,
+                &bad_1215,
+                "1.21.4",
+                Some("Fabric")
+            )
+            .is_none()
+        );
     }
 }
