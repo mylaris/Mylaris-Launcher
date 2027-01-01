@@ -12,6 +12,8 @@ import { computed } from 'vue'
 
 import { useAppSettings } from '@/composables/use-app-settings.ts'
 import HiddenInstancesSettings from '@/features/settings/display/hidden-instances-settings/index.vue'
+import { useCrashDoctorAutoOpen } from '@/helpers/crash-doctor'
+import i18n from '@/i18n.config'
 import {
 	type AppSettings,
 	appSettingsKeys,
@@ -205,6 +207,10 @@ const settingsMutation = useMutation({
 	},
 })
 
+const { autoOpen: crashDoctorAutoOpen, setAutoOpen: setCrashDoctorAutoOpen } =
+	useCrashDoctorAutoOpen()
+const isRu = computed(() => /^(ru|uk|be|kk)/i.test(i18n.global.locale.value))
+
 function updateSetting<K extends BehaviorSettingKey>(key: K, value: AppSettings[K]): void {
 	settingsMutation.mutate({ [key]: value } as BehaviorSettingsPatch)
 }
@@ -375,6 +381,30 @@ function updateSetting<K extends BehaviorSettingKey>(key: K, value: AppSettings[
 					id="skip-non-essential-warnings"
 					:model-value="settings.skip_non_essential_warnings"
 					@update:model-value="updateSetting('skip_non_essential_warnings', $event)"
+				/>
+			</div>
+
+			<div class="flex items-center justify-between gap-4">
+				<div>
+					<h3 class="m-0 text-lg font-semibold text-contrast">
+						{{
+							isRu
+								? 'Автоматически открывать Crash Doctor при краше'
+								: 'Auto-open Crash Doctor on game crash'
+						}}
+					</h3>
+					<p class="m-0 mt-1">
+						{{
+							isRu
+								? 'Анализировать логи и список модов, если Minecraft завершился с ошибкой.'
+								: 'Analyze logs and recent mod changes when Minecraft exits unexpectedly.'
+						}}
+					</p>
+				</div>
+				<Toggle
+					id="crash-doctor-auto-open"
+					:model-value="crashDoctorAutoOpen"
+					@update:model-value="setCrashDoctorAutoOpen($event)"
 				/>
 			</div>
 		</div>

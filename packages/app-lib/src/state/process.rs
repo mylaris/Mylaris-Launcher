@@ -222,6 +222,7 @@ pub(crate) async fn instance_has_running_process(
 
 pub struct ProcessManager {
     processes: DashMap<Uuid, Process>,
+    user_killed: dashmap::DashSet<Uuid>,
 }
 
 impl Default for ProcessManager {
@@ -234,6 +235,7 @@ impl ProcessManager {
     pub fn new() -> Self {
         Self {
             processes: DashMap::new(),
+            user_killed: dashmap::DashSet::new(),
         }
     }
 
@@ -547,6 +549,16 @@ impl ProcessManager {
             },
         );
 
+        let snapshot_instance_id = instance_id.to_string();
+        let snapshot_instance_dir = instance_dir.clone();
+        tokio::spawn(async move {
+            crate::api::crash_doctor::record_launch_mod_snapshot(
+                &snapshot_instance_id,
+                &snapshot_instance_dir,
+            )
+            .await;
+        });
+
         tokio::spawn(Process::sequential_process_manager(
             instance_id.to_string(),
             instance_path.to_string(),
@@ -646,6 +658,7 @@ impl ProcessManager {
     }
 
     pub async fn kill(&self, id: Uuid) -> crate::Result<()> {
+        self.user_killed.insert(id);
         let detached = {
             if let Some(mut process) = self.processes.get_mut(&id) {
                 match &mut process.handle {
@@ -1457,6 +1470,25 @@ impl Process {
             tracing::warn!("Failed to write exit status to log file: {}", e);
         }
         drop(log_file);
+
+        let was_user_killed =
+            state.process_manager.user_killed.remove(&uuid).is_some();
+        #[cfg(feature = "tauri")]
+        if !mc_exit_status.success()
+            && !was_user_killed
+            && let Some(event_state) = crate::EventState::try_get()
+        {
+            use tauri::Emitter;
+            let _ = event_state.app.emit(
+                "crash-doctor:detected",
+                serde_json::json!({
+                    "instanceId": instance_id,
+                    "exitCode": mc_exit_status.code(),
+                }),
+            );
+        }
+        #[cfg(not(feature = "tauri"))]
+        let _ = was_user_killed;
 
         let _ = state
             .presence

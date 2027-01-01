@@ -429,6 +429,7 @@ fn main() {
         .plugin(api::themes::init())
         .plugin(api::curseforge::init())
         .plugin(api::bedrock::init())
+        .plugin(api::crash_doctor::init())
         .manage(PendingUpdateData::default())
         .manage(RestartAfterPendingUpdate::default())
         .invoke_handler(tauri::generate_handler![

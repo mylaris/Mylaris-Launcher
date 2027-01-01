@@ -1,11 +1,20 @@
 <template>
 	<div class="flex flex-1 flex-col gap-4">
+		<div class="flex items-center justify-end">
+			<Button type="outlined" size="sm" @click="crashDoctorModal?.open(instanceId)">
+				<InfoIcon class="size-4" />
+				{{ isRu ? 'Crash Doctor — анализ краша' : 'Crash Doctor — analyze crash' }}
+			</Button>
+		</div>
 		<ConsolePageLayout min-log-height="550px" />
+		<CrashDoctorModal ref="crashDoctorModal" />
 	</div>
 </template>
 
 <script setup>
+import { InfoIcon } from '@modrinth/assets'
 import {
+	Button,
 	ConsolePageLayout,
 	injectModrinthClient,
 	injectNotificationManager,
@@ -14,11 +23,16 @@ import {
 import { useQuery } from '@tanstack/vue-query'
 import { computed, ref, shallowRef, triggerRef, watch, watchEffect } from 'vue'
 
+import CrashDoctorModal from '@/components/ui/modal/CrashDoctorModal.vue'
 import { useAppEvent } from '@/composables/use-app-event'
 import { useInstanceConsole } from '@/composables/useInstanceConsole'
 import { injectInstancePage } from '@/features/instances/instance-context'
 import { instanceKeys } from '@/features/instances/queries'
 import { delete_logs_by_filename, get_output_by_filename } from '@/helpers/logs.js'
+import i18n from '@/i18n.config'
+
+const isRu = computed(() => /^(ru|uk|be|kk)/i.test(i18n.global.locale.value))
+const crashDoctorModal = ref(null)
 
 const client = injectModrinthClient()
 const { handleError } = injectNotificationManager()

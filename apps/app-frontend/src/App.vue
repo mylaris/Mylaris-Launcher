@@ -83,6 +83,7 @@ import MinecraftRequiredModal from '@/components/ui/minecraft-required-modal/Min
 import InstallToPlayModal from '@/components/ui/modal/InstallToPlayModal.vue'
 import ModpackAlreadyInstalledModal from '@/components/ui/modal/ModpackAlreadyInstalledModal.vue'
 import ModrinthAccountRequiredModal from '@/components/ui/modal/ModrinthAccountRequiredModal.vue'
+import CrashDoctorModal from '@/components/ui/modal/CrashDoctorModal.vue'
 import UpdateToPlayModal from '@/components/ui/modal/UpdateToPlayModal.vue'
 import NavButton from '@/components/ui/NavButton.vue'
 import QuickInstanceSwitcher from '@/components/ui/QuickInstanceSwitcher.vue'
@@ -127,6 +128,7 @@ import {
 	take_ads_window_hold,
 } from '@/helpers/ads.js'
 import { check_reachable } from '@/helpers/auth.js'
+import { useCrashDoctorAutoOpen } from '@/helpers/crash-doctor'
 import { get_user, get_user_many, get_version } from '@/helpers/cache.js'
 import { gameSettingsQueryOptions } from '@/helpers/game-options'
 import { install_create_modpack_instance, install_get_modpack_preview } from '@/helpers/install'
@@ -481,6 +483,10 @@ function handleEditMenuAction(action) {
 	if (document.dispatchEvent(event)) document.execCommand(action)
 }
 
+const crashDoctorModal = ref(null)
+const { autoOpen: crashDoctorAutoOpen } = useCrashDoctorAutoOpen()
+let unlistenCrashDoctor = null
+
 onMounted(async () => {
 	try {
 		const listeners = await Promise.all([
@@ -506,6 +512,18 @@ onMounted(async () => {
 	document.querySelector('body').addEventListener('contextmenu', handleContextMenu)
 	document.addEventListener('fullscreenchange', handleFullscreenChange)
 
+	try {
+		unlistenCrashDoctor = await listen('crash-doctor:detected', (event) => {
+			if (!crashDoctorAutoOpen.value) return
+			const payload = event.payload
+			if (payload && typeof payload.instanceId === 'string') {
+				crashDoctorModal.value?.open(payload.instanceId, payload.exitCode ?? null)
+			}
+		})
+	} catch (error) {
+		handleError(error)
+	}
+
 	checkUpdates()
 })
 
@@ -515,6 +533,7 @@ onUnmounted(async () => {
 	document.querySelector('body').removeEventListener('contextmenu', handleContextMenu)
 	document.removeEventListener('fullscreenchange', handleFullscreenChange)
 	unlistenEditMenu?.()
+	unlistenCrashDoctor?.()
 	clearDelayedUpdatePopup()
 	clearModrinthUpstreamTimers()
 
@@ -2335,6 +2354,7 @@ provideAppUpdateDownloadProgress(appUpdateDownload)
 	<SharedInstanceLockNotice ref="sharedInstanceLockNotice" />
 	<InstallToPlayModal ref="installToPlayModal" :show-external-warnings="false" />
 	<UpdateToPlayModal ref="updateToPlayModal" :show-external-warnings="false" />
+	<CrashDoctorModal ref="crashDoctorModal" />
 </template>
 
 <style scoped>

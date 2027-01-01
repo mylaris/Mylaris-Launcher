@@ -116,6 +116,7 @@
 		"worlds:default",
 		"themes:default",
 		"curseforge:default",
-		"bedrock:default"
+		"bedrock:default",
+		"crash-doctor:default"
 	]
 }

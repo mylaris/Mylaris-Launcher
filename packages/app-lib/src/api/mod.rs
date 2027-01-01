@@ -1,6 +1,7 @@
 //! API for interacting with Theseus
 pub mod analytics;
 pub mod cache;
+pub mod crash_doctor;
 pub mod curseforge;
 pub mod debug_info;
 pub mod friends;
@@ -30,7 +31,9 @@ pub mod data {
         AppliedContentSetPatch, CacheBehaviour, CacheValueType,
         CachedSharedInstanceSummary, ContentFile, ContentItem,
         ContentItemOwner, ContentItemProject, ContentItemVersion,
-        CreateInstance, Credentials, Dependency, DirectoryInfo, EditInstance,
+        CreateInstance, Credentials, Dependency, DirectoryInfo,
+        DiscordInstancePresence, DiscordRpcConfig, DiscordRpcStatus,
+        EditInstance,
         Hooks, IconBackground, IconConfig, InstanceInstallCandidate,
         InstanceInstallTarget, InstanceLaunchOverridesPatch, InstanceLink,
         InstanceMetadata, InstanceSyncedOption, InstanceSyncedOptions,
@@ -54,7 +57,7 @@ pub mod prelude {
         State,
         data::*,
         event::CommandPayload,
-        install, instance, jre, metadata, minecraft_auth, mr_auth,
+        crash_doctor, install, instance, jre, metadata, minecraft_auth, mr_auth,
         onboarding_checklist, original_launcher, pack, process, settings,
         state::{ReleaseChannel, db_backup::app_db_backup_dir},
         upstream_sync,

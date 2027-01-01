@@ -362,6 +362,9 @@ fn main() {
                         "apply_pending_modrinth_update",
                         "settings_sandbox_unavailable_reason",
                         "reset_analytics_installation_id",
+                        "get_discord_rpc_status",
+                        "set_discord_rpc_config",
+                        "reconnect_discord_rpc",
                     ])
                     .default_permission(
                         DefaultPermissionRule::AllowAllCommands,
@@ -571,6 +574,18 @@ fn main() {
                         "bedrock_launch",
                         "bedrock_open_data_dir",
                         "bedrock_open_store",
+                    ])
+                    .default_permission(
+                        DefaultPermissionRule::AllowAllCommands,
+                    ),
+            )
+            .plugin(
+                "crash-doctor",
+                InlinedPlugin::new()
+                    .commands(&[
+                        "crash_doctor_analyze",
+                        "crash_doctor_upload_mclogs",
+                        "crash_doctor_open_file",
                     ])
                     .default_permission(
                         DefaultPermissionRule::AllowAllCommands,
