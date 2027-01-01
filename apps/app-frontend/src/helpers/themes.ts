@@ -6,6 +6,14 @@ export interface ThemeFile {
 	modified: number | null
 }
 
+export interface WallpaperFile {
+	file_name: string
+	file_path: string
+	media_type: 'image' | 'video' | string
+	size_bytes: number
+	modified: number | null
+}
+
 export async function getThemesDir(): Promise<string> {
 	return await invoke('plugin:themes|themes_get_dir')
 }
@@ -28,4 +36,16 @@ export async function fetchThemeUrl(url: string): Promise<string> {
 
 export async function openThemesDir(): Promise<void> {
 	return await invoke('plugin:themes|themes_open_dir')
+}
+
+export async function listWallpaperFiles(): Promise<WallpaperFile[]> {
+	return await invoke('plugin:themes|themes_list_wallpapers')
+}
+
+export async function importWallpaperFile(sourcePath: string): Promise<WallpaperFile> {
+	return await invoke('plugin:themes|themes_import_wallpaper', { sourcePath })
+}
+
+export async function deleteWallpaperFile(fileName: string): Promise<void> {
+	return await invoke('plugin:themes|themes_delete_wallpaper', { fileName })
 }

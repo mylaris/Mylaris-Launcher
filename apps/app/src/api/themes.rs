@@ -15,7 +15,9 @@ use theseus::prelude::DirectoryInfo;
 use crate::api::Result;
 
 const THEMES_FOLDER_NAME: &str = "themes";
+const WALLPAPERS_SUBFOLDER: &str = "wallpapers";
 const MAX_THEME_SIZE: usize = 2 * 1024 * 1024;
+const MAX_WALLPAPER_SIZE: u64 = 50 * 1024 * 1024;
 
 pub fn init<R: Runtime>() -> tauri::plugin::TauriPlugin<R> {
     tauri::plugin::Builder::new("themes")
@@ -26,6 +28,9 @@ pub fn init<R: Runtime>() -> tauri::plugin::TauriPlugin<R> {
             themes_delete,
             themes_fetch_url,
             themes_open_dir,
+            themes_list_wallpapers,
+            themes_import_wallpaper,
+            themes_delete_wallpaper,
         ])
         .build()
 }
@@ -34,6 +39,15 @@ pub fn init<R: Runtime>() -> tauri::plugin::TauriPlugin<R> {
 pub struct ThemeFile {
     pub file_name: String,
     pub content: String,
+    pub modified: Option<i64>,
+}
+
+#[derive(Serialize)]
+pub struct WallpaperFile {
+    pub file_name: String,
+    pub file_path: String,
+    pub media_type: String,
+    pub size_bytes: u64,
     pub modified: Option<i64>,
 }
 
@@ -194,4 +208,222 @@ pub async fn themes_open_dir<R: Runtime>(app: tauri::AppHandle<R>) -> Result<()>
     let dir = ensure_themes_dir().await?;
     super::utils::open_path(app, dir).await;
     Ok(())
+}
+
+async fn ensure_wallpapers_dir() -> Result<PathBuf> {
+    let dir = ensure_themes_dir().await?.join(WALLPAPERS_SUBFOLDER);
+    tokio::fs::create_dir_all(&dir).await?;
+    Ok(dir)
+}
+
+fn classify_wallpaper_media_type(ext: &str) -> Option<&'static str> {
+    match ext.to_ascii_lowercase().as_str() {
+        "png" | "jpg" | "jpeg" | "webp" | "gif" => Some("image"),
+        "webm" | "mp4" => Some("video"),
+        _ => None,
+    }
+}
+
+fn sanitize_wallpaper_name(file_name: &str) -> Result<String> {
+    let trimmed = file_name.trim();
+    let has_valid_ext = Path::new(trimmed)
+        .extension()
+        .and_then(|e| e.to_str())
+        .and_then(classify_wallpaper_media_type)
+        .is_some();
+
+    let valid = !trimmed.is_empty()
+        && trimmed.len() <= 160
+        && !trimmed.starts_with('.')
+        && has_valid_ext
+        && !trimmed.contains('/')
+        && !trimmed.contains('\\')
+        && !trimmed.contains("..")
+        && trimmed.chars().all(|c| {
+            c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ' ')
+        })
+        && Path::new(trimmed).file_name().and_then(|n| n.to_str()) == Some(trimmed);
+
+    if valid {
+        Ok(trimmed.to_string())
+    } else {
+        Err(anyhow::anyhow!("Invalid wallpaper file name: {file_name}").into())
+    }
+}
+
+fn build_wallpaper_slug(raw_name: &str) -> String {
+    let path = Path::new(raw_name);
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
+        .unwrap_or_default();
+    let stem = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("wallpaper");
+    let cleaned_stem: String = stem
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '-' | '_') {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let trimmed_stem = cleaned_stem.trim_matches(|c| c == '-' || c == '_');
+    let safe_stem = if trimmed_stem.is_empty() {
+        "wallpaper"
+    } else {
+        trimmed_stem
+    };
+    let max_stem_len = 120usize.saturating_sub(ext.len() + 1);
+    let short_stem: String = safe_stem.chars().take(max_stem_len).collect();
+    format!("{short_stem}.{ext}")
+}
+
+#[tauri::command]
+pub async fn themes_list_wallpapers() -> Result<Vec<WallpaperFile>> {
+    let dir = ensure_wallpapers_dir().await?;
+    let mut entries = tokio::fs::read_dir(&dir).await?;
+    let mut wallpapers = Vec::new();
+
+    while let Some(entry) = entries.next_entry().await? {
+        let path = entry.path();
+        let Some(file_name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        let Some(media_type) = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .and_then(classify_wallpaper_media_type)
+        else {
+            continue;
+        };
+        let metadata = entry.metadata().await?;
+        if !metadata.is_file() || metadata.len() > MAX_WALLPAPER_SIZE {
+            continue;
+        }
+        let modified = metadata
+            .modified()
+            .ok()
+            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|duration| duration.as_millis() as i64);
+
+        wallpapers.push(WallpaperFile {
+            file_name: file_name.to_string(),
+            file_path: path.to_string_lossy().into_owned(),
+            media_type: media_type.to_string(),
+            size_bytes: metadata.len(),
+            modified,
+        });
+    }
+
+    wallpapers.sort_by(|a, b| a.file_name.cmp(&b.file_name));
+    Ok(wallpapers)
+}
+
+#[tauri::command]
+pub async fn themes_import_wallpaper(source_path: String) -> Result<WallpaperFile> {
+    let src = PathBuf::from(source_path.trim());
+    let metadata = tokio::fs::metadata(&src)
+        .await
+        .map_err(|_| anyhow::anyhow!("Selected wallpaper file does not exist"))?;
+    if !metadata.is_file() {
+        return Err(anyhow::anyhow!("Selected path is not a file").into());
+    }
+    if metadata.len() > MAX_WALLPAPER_SIZE {
+        return Err(anyhow::anyhow!("Wallpaper file is too large (max 50 MB)").into());
+    }
+
+    let ext = src
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
+        .ok_or_else(|| anyhow::anyhow!("Unsupported wallpaper file extension"))?;
+    let media_type = classify_wallpaper_media_type(&ext)
+        .ok_or_else(|| anyhow::anyhow!("Unsupported wallpaper format: .{ext}"))?;
+
+    let raw_name = src
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("wallpaper");
+    let base_name = build_wallpaper_slug(raw_name);
+    let base_path = Path::new(&base_name);
+    let stem = base_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("wallpaper");
+
+    let dir = ensure_wallpapers_dir().await?;
+    let mut candidate = base_name.clone();
+    let mut counter = 1u32;
+    while tokio::fs::try_exists(dir.join(&candidate)).await? {
+        candidate = format!("{stem}-{counter}.{ext}");
+        counter = counter.saturating_add(1);
+    }
+
+    let dest = dir.join(&candidate);
+    tokio::fs::copy(&src, &dest).await?;
+    let copied_meta = tokio::fs::metadata(&dest).await?;
+    let modified = copied_meta
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|duration| duration.as_millis() as i64);
+
+    Ok(WallpaperFile {
+        file_name: candidate,
+        file_path: dest.to_string_lossy().into_owned(),
+        media_type: media_type.to_string(),
+        size_bytes: copied_meta.len(),
+        modified,
+    })
+}
+
+#[tauri::command]
+pub async fn themes_delete_wallpaper(file_name: String) -> Result<()> {
+    let safe_name = sanitize_wallpaper_name(&file_name)?;
+    let path = ensure_wallpapers_dir().await?.join(safe_name);
+    if tokio::fs::try_exists(&path).await? {
+        tokio::fs::remove_file(path).await?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn classifies_supported_wallpaper_media_types() {
+        assert_eq!(classify_wallpaper_media_type("png"), Some("image"));
+        assert_eq!(classify_wallpaper_media_type("JPG"), Some("image"));
+        assert_eq!(classify_wallpaper_media_type("jpeg"), Some("image"));
+        assert_eq!(classify_wallpaper_media_type("webp"), Some("image"));
+        assert_eq!(classify_wallpaper_media_type("gif"), Some("image"));
+        assert_eq!(classify_wallpaper_media_type("webm"), Some("video"));
+        assert_eq!(classify_wallpaper_media_type("MP4"), Some("video"));
+        assert_eq!(classify_wallpaper_media_type("svg"), None);
+        assert_eq!(classify_wallpaper_media_type("css"), None);
+        assert_eq!(classify_wallpaper_media_type("exe"), None);
+    }
+
+    #[test]
+    fn sanitizes_wallpaper_names_strictly() {
+        assert_eq!(
+            sanitize_wallpaper_name("my_bg-01.webp").unwrap(),
+            "my_bg-01.webp"
+        );
+        assert_eq!(
+            sanitize_wallpaper_name("loop.mp4").unwrap(),
+            "loop.mp4"
+        );
+        assert!(sanitize_wallpaper_name("../secret.png").is_err());
+        assert!(sanitize_wallpaper_name("folder/bg.png").is_err());
+        assert!(sanitize_wallpaper_name(".hidden.png").is_err());
+        assert!(sanitize_wallpaper_name("theme.css").is_err());
+        assert!(sanitize_wallpaper_name("script.html").is_err());
+    }
 }

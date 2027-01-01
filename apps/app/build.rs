@@ -535,6 +535,9 @@ fn main() {
                         "themes_delete",
                         "themes_fetch_url",
                         "themes_open_dir",
+                        "themes_list_wallpapers",
+                        "themes_import_wallpaper",
+                        "themes_delete_wallpaper",
                     ])
                     .default_permission(
                         DefaultPermissionRule::AllowAllCommands,

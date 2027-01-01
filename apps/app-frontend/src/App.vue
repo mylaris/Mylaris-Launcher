@@ -90,6 +90,7 @@ import QuickInstanceSwitcher from '@/components/ui/QuickInstanceSwitcher.vue'
 import SharedInstanceInviteHandler from '@/components/ui/shared-instances/shared-instance-invite-handler/index.vue'
 import SplashScreen from '@/components/ui/SplashScreen.vue'
 import SurveyPopup from '@/components/ui/SurveyPopup.vue'
+import WallpaperLayer from '@/components/ui/WallpaperLayer.vue'
 import { useCheckDisableMouseover } from '@/composables/macCssFix.js'
 import { useAppEvent } from '@/composables/use-app-event'
 import { useAppSettings } from '@/composables/use-app-settings.ts'
@@ -2040,6 +2041,7 @@ provideAppUpdateDownloadProgress(appUpdateDownload)
 		:class="{ 'disable-advanced-rendering': !appTheme.advancedRendering }"
 		:style="{ '--right-bar-width': sidebarWidthPx }"
 	>
+		<WallpaperLayer />
 		<Transition name="fade">
 			<div
 				v-if="restarting"
@@ -2373,6 +2375,13 @@ provideAppUpdateDownloadProgress(appUpdateDownload)
 	/*z-index: 0; */
 	background-color: var(--color-raised-bg);
 	height: 100vh;
+}
+
+.app-grid-layout > .app-grid-statusbar,
+.app-grid-layout > header,
+.app-grid-layout > .app-grid-navbar {
+	position: relative;
+	z-index: 2;
 }
 
 .app-grid-navbar {

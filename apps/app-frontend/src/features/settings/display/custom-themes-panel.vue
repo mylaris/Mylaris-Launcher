@@ -25,6 +25,7 @@ import {
 import { computed, onMounted, ref, watch } from 'vue'
 
 import { type ParsedThemeFile, useCustomThemes } from '@/composables/use-custom-themes'
+import ThemeStudioPanel from './theme-studio-panel.vue'
 import { cfCreateDesktopShortcut } from '@/helpers/curseforge'
 import i18n from '@/i18n.config'
 
@@ -43,6 +44,7 @@ const messagesRu = {
 	customThemesTitle: 'Пользовательские темы (Vencord-стиль CSS)',
 	customThemesDesc:
 		'Подключайте локальные .theme.css с @name/@author, удаленные HTTPS-стили или Quick CSS.',
+	tabStudio: 'Студия и обои',
 	tabInstalled: 'Установленные',
 	tabOnline: 'Онлайн-темы',
 	tabQuickCss: 'Quick CSS',
@@ -108,6 +110,7 @@ const messagesEn = {
 	customThemesTitle: 'Custom Themes (Vencord-style CSS)',
 	customThemesDesc:
 		'Load local .theme.css files with @name/@author headers, remote HTTPS stylesheets, or Quick CSS.',
+	tabStudio: 'Studio & Wallpapers',
 	tabInstalled: 'Installed',
 	tabOnline: 'Online Themes',
 	tabQuickCss: 'Quick CSS',
@@ -165,7 +168,7 @@ const messagesEn = {
 
 const m = computed(() => (isRu.value ? messagesRu : messagesEn))
 
-type SubTab = 'local' | 'online' | 'quickcss'
+type SubTab = 'studio' | 'local' | 'online' | 'quickcss'
 const activeTab = ref<SubTab>('local')
 
 const accentPresets = computed(() => [
@@ -482,6 +485,19 @@ function isThemeEnabled(fileName: string): boolean {
 						type="button"
 						class="inline-flex items-center gap-1.5 rounded-lg border-0 px-3 py-1.5 text-sm font-medium cursor-pointer transition-all duration-150"
 						:class="
+							activeTab === 'studio'
+								? 'bg-brand text-[--color-accent-contrast]'
+								: 'bg-transparent text-secondary hover:text-contrast'
+						"
+						@click="activeTab = 'studio'"
+					>
+						<PaletteIcon class="size-4" aria-hidden="true" />
+						{{ m.tabStudio }}
+					</button>
+					<button
+						type="button"
+						class="inline-flex items-center gap-1.5 rounded-lg border-0 px-3 py-1.5 text-sm font-medium cursor-pointer transition-all duration-150"
+						:class="
 							activeTab === 'local'
 								? 'bg-brand text-[--color-accent-contrast]'
 								: 'bg-transparent text-secondary hover:text-contrast'
@@ -521,8 +537,11 @@ function isThemeEnabled(fileName: string): boolean {
 			</div>
 
 			<Transition name="theme-fade" mode="out-in">
+				<!-- Tab: Visual Theme Studio & Wallpapers -->
+				<ThemeStudioPanel v-if="activeTab === 'studio'" key="studio" />
+
 				<!-- Tab: Installed Local Themes -->
-				<div v-if="activeTab === 'local'" key="local" class="flex flex-col gap-4">
+				<div v-else-if="activeTab === 'local'" key="local" class="flex flex-col gap-4">
 					<div class="flex flex-wrap items-center gap-2">
 						<Button size="sm" type="colored" color="brand" @click="openCreateThemeDialog">
 							<PlusIcon class="size-4" aria-hidden="true" />
