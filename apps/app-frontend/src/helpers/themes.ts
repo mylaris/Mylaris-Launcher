@@ -49,3 +49,18 @@ export async function importWallpaperFile(sourcePath: string): Promise<Wallpaper
 export async function deleteWallpaperFile(fileName: string): Promise<void> {
 	return await invoke('plugin:themes|themes_delete_wallpaper', { fileName })
 }
+
+export async function listInstanceCovers(): Promise<Record<string, string>> {
+	return await invoke('plugin:themes|themes_list_instance_covers')
+}
+
+export async function importInstanceCover(
+	instanceId: string,
+	sourcePath: string,
+): Promise<string> {
+	return await invoke('plugin:themes|themes_import_instance_cover', { instanceId, sourcePath })
+}
+
+export async function removeInstanceCover(instanceId: string): Promise<void> {
+	return await invoke('plugin:themes|themes_remove_instance_cover', { instanceId })
+}

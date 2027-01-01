@@ -16,8 +16,10 @@ use crate::api::Result;
 
 const THEMES_FOLDER_NAME: &str = "themes";
 const WALLPAPERS_SUBFOLDER: &str = "wallpapers";
+const COVERS_SUBFOLDER: &str = "covers";
 const MAX_THEME_SIZE: usize = 2 * 1024 * 1024;
 const MAX_WALLPAPER_SIZE: u64 = 50 * 1024 * 1024;
+const MAX_COVER_SIZE: u64 = 20 * 1024 * 1024;
 
 pub fn init<R: Runtime>() -> tauri::plugin::TauriPlugin<R> {
     tauri::plugin::Builder::new("themes")
@@ -31,6 +33,9 @@ pub fn init<R: Runtime>() -> tauri::plugin::TauriPlugin<R> {
             themes_list_wallpapers,
             themes_import_wallpaper,
             themes_delete_wallpaper,
+            themes_list_instance_covers,
+            themes_import_instance_cover,
+            themes_remove_instance_cover,
         ])
         .build()
 }
@@ -392,6 +397,118 @@ pub async fn themes_delete_wallpaper(file_name: String) -> Result<()> {
     Ok(())
 }
 
+async fn ensure_covers_dir() -> Result<PathBuf> {
+    let dir = ensure_themes_dir().await?.join(COVERS_SUBFOLDER);
+    tokio::fs::create_dir_all(&dir).await?;
+    Ok(dir)
+}
+
+fn is_supported_cover_ext(ext: &str) -> bool {
+    matches!(
+        ext.to_ascii_lowercase().as_str(),
+        "png" | "jpg" | "jpeg" | "webp" | "gif"
+    )
+}
+
+fn sanitize_cover_instance_id(instance_id: &str) -> Result<String> {
+    let trimmed = instance_id.trim();
+    let valid = !trimmed.is_empty()
+        && trimmed.len() <= 128
+        && !trimmed.contains('/')
+        && !trimmed.contains('\\')
+        && !trimmed.contains("..")
+        && trimmed
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'));
+
+    if valid {
+        Ok(trimmed.to_string())
+    } else {
+        Err(anyhow::anyhow!("Invalid instance id for cover: {instance_id}").into())
+    }
+}
+
+async fn remove_existing_covers_for_id(dir: &Path, safe_id: &str) -> Result<()> {
+    let mut entries = tokio::fs::read_dir(dir).await?;
+    while let Some(entry) = entries.next_entry().await? {
+        let path = entry.path();
+        if path.file_stem().and_then(|s| s.to_str()) == Some(safe_id)
+            && path.is_file()
+        {
+            let _ = tokio::fs::remove_file(path).await;
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn themes_list_instance_covers() -> Result<std::collections::HashMap<String, String>> {
+    let dir = ensure_covers_dir().await?;
+    let mut entries = tokio::fs::read_dir(&dir).await?;
+    let mut covers = std::collections::HashMap::new();
+
+    while let Some(entry) = entries.next_entry().await? {
+        let path = entry.path();
+        let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
+            continue;
+        };
+        if !is_supported_cover_ext(ext) {
+            continue;
+        }
+        let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        let metadata = entry.metadata().await?;
+        if !metadata.is_file() || metadata.len() > MAX_COVER_SIZE {
+            continue;
+        }
+        covers.insert(stem.to_string(), path.to_string_lossy().into_owned());
+    }
+
+    Ok(covers)
+}
+
+#[tauri::command]
+pub async fn themes_import_instance_cover(
+    instance_id: String,
+    source_path: String,
+) -> Result<String> {
+    let safe_id = sanitize_cover_instance_id(&instance_id)?;
+    let src = PathBuf::from(source_path.trim());
+    let metadata = tokio::fs::metadata(&src)
+        .await
+        .map_err(|_| anyhow::anyhow!("Selected cover file does not exist"))?;
+    if !metadata.is_file() {
+        return Err(anyhow::anyhow!("Selected path is not a file").into());
+    }
+    if metadata.len() > MAX_COVER_SIZE {
+        return Err(anyhow::anyhow!("Cover image is too large (max 20 MB)").into());
+    }
+
+    let ext = src
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
+        .ok_or_else(|| anyhow::anyhow!("Unsupported cover image extension"))?;
+    if !is_supported_cover_ext(&ext) {
+        return Err(anyhow::anyhow!("Unsupported cover format: .{ext}").into());
+    }
+
+    let dir = ensure_covers_dir().await?;
+    remove_existing_covers_for_id(&dir, &safe_id).await?;
+    let dest = dir.join(format!("{safe_id}.{ext}"));
+    tokio::fs::copy(&src, &dest).await?;
+    Ok(dest.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+pub async fn themes_remove_instance_cover(instance_id: String) -> Result<()> {
+    let safe_id = sanitize_cover_instance_id(&instance_id)?;
+    let dir = ensure_covers_dir().await?;
+    remove_existing_covers_for_id(&dir, &safe_id).await?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -425,5 +542,23 @@ mod tests {
         assert!(sanitize_wallpaper_name(".hidden.png").is_err());
         assert!(sanitize_wallpaper_name("theme.css").is_err());
         assert!(sanitize_wallpaper_name("script.html").is_err());
+    }
+
+    #[test]
+    fn validates_cover_instance_ids_and_extensions() {
+        assert_eq!(
+            sanitize_cover_instance_id("abc-123_XYZ").unwrap(),
+            "abc-123_XYZ"
+        );
+        assert!(sanitize_cover_instance_id("../evil").is_err());
+        assert!(sanitize_cover_instance_id("a/b").is_err());
+        assert!(sanitize_cover_instance_id("a.b").is_err());
+        assert!(sanitize_cover_instance_id("").is_err());
+
+        assert!(is_supported_cover_ext("png"));
+        assert!(is_supported_cover_ext("WEBP"));
+        assert!(is_supported_cover_ext("gif"));
+        assert!(!is_supported_cover_ext("mp4"));
+        assert!(!is_supported_cover_ext("svg"));
     }
 }

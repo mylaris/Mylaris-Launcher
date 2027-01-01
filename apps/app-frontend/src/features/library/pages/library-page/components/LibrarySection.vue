@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { LibraryIcon, PlusIcon, StarIcon, UserPlusIcon } from '@modrinth/assets'
+import { LibraryIcon, PaletteIcon, PlusIcon, StarIcon, UserPlusIcon } from '@modrinth/assets'
 import {
 	Button,
 	commonMessages,
@@ -8,14 +8,16 @@ import {
 	EmptyState,
 	useVIntl,
 } from '@modrinth/ui'
-import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import Draggable from 'vuedraggable'
 
+import { useLibraryCustomization } from '@/composables/use-library-customization'
 import { injectInstanceCreation } from '@/features/instances/instance-creation-context'
 import { useInstanceMenu } from '@/features/instances/use-instance-menu'
 import type { UninstalledSharedInstance } from '@/features/library/shared-instances/types'
 import { useSharedInstanceMenu } from '@/features/library/shared-instances/use-shared-instance-menu'
 import type { GameInstance } from '@/helpers/types'
+import i18n from '@/i18n.config'
 import { FAVORITES_GROUP_ID } from '@/platform/app-lib/instance-groups/types'
 
 import { useInstanceGroupDrag } from '../composables/use-instance-group-drag'
@@ -35,6 +37,7 @@ import {
 	UNGROUPED_GROUP_ID,
 } from '../types'
 import GroupInstancesModal from './GroupInstancesModal.vue'
+import InstanceCustomizeModal from './InstanceCustomizeModal.vue'
 import InstanceGroup from './instance-group/index.vue'
 import InstanceGroupDnd from './instance-group-dnd/index.vue'
 import LibraryToolbar from './library-toolbar/index.vue'
@@ -82,6 +85,12 @@ const messages = defineMessages({
 const instanceCreation = injectInstanceCreation()
 const { getInstanceOptions } = useInstanceMenu()
 const { getSharedInstanceOptions } = useSharedInstanceMenu()
+const customization = useLibraryCustomization()
+const isRu = computed(() => /^(ru|uk|be|kk)/i.test(i18n.global.locale.value))
+
+onMounted(() => {
+	void customization.initCovers()
+})
 
 const view = useLibraryView({
 	instances: () => props.instances,
@@ -123,13 +132,19 @@ provideLibraryActions({
 			groupId !== FAVORITES_GROUP_ID
 				? groupId
 				: null
-		instanceOptions.value?.open(event, () =>
-			getInstanceOptions(item, {
+		instanceOptions.value?.open(event, () => [
+			...getInstanceOptions(item, {
 				removeFromGroupId,
 				includeFavorites: true,
 				includeHide: true,
 			}),
-		)
+			{
+				id: 'customize_cover_tags',
+				label: isRu.value ? 'Обложка и теги' : 'Cover & Tags',
+				icon: PaletteIcon,
+				action: () => customization.openCustomizeModal(item.instance.id, item.instance.name),
+			},
+		])
 	},
 	openSharedInstanceContextMenu: (event, instance) =>
 		instanceOptions.value?.open(event, getSharedInstanceOptions(instance)),
@@ -409,6 +424,7 @@ function handleToggleInstance(groupId: string, instanceId: string, shiftKey: boo
 	<LibrarySelectionActionBar />
 	<GroupInstancesModal ref="groupInstancesModal" />
 	<NewGroupModal ref="newGroupModal" />
+	<InstanceCustomizeModal />
 	<ContextMenu ref="instanceOptions" :label="formatMessage(messages.instanceActionsLabel)">
 		<template #remove_from_favorites="{ option }">
 			<StarIcon aria-hidden="true" class="fill-current text-primary" />

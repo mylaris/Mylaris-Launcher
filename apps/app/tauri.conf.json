@@ -99,7 +99,10 @@
 					"$CONFIG/profiles/*/saves/*/icon.png",
 					"$APPDATA/themes/wallpapers/*",
 					"$APPCONFIG/themes/wallpapers/*",
-					"$CONFIG/themes/wallpapers/*"
+					"$CONFIG/themes/wallpapers/*",
+					"$APPDATA/themes/covers/*",
+					"$APPCONFIG/themes/covers/*",
+					"$CONFIG/themes/covers/*"
 				],
 				"enable": true
 			},
