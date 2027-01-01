@@ -164,7 +164,7 @@ provideAppearanceSettings({
 
 <template>
 	<div>
-		<AppearanceSettingsLayout />
+		<AppearanceSettingsLayout hide-theme-selector />
 		<CustomThemesPanel class="mt-8 border-0 border-t border-solid border-divider pt-6" />
 	</div>
 </template>

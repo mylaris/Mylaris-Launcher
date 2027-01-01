@@ -12,6 +12,15 @@ import { injectAppearanceSettings } from './providers'
 const appearance = injectAppearanceSettings()
 const { formatMessage } = useVIntl()
 
+const props = withDefaults(
+	defineProps<{
+		hideThemeSelector?: boolean
+	}>(),
+	{
+		hideThemeSelector: false,
+	},
+)
+
 const theme = appearance.theme
 const currentTheme = theme.current
 const themeOptions = theme.options
@@ -34,7 +43,7 @@ const sidebarPreferenceValues = sidebarPreferences?.value
 
 <template>
 	<div>
-		<section>
+		<section v-if="!props.hideThemeSelector">
 			<div class="flex flex-col gap-1">
 				<h2 class="m-0 text-xl font-semibold text-contrast">
 					{{ formatMessage(messages.colorThemeTitle) }}
@@ -100,7 +109,7 @@ const sidebarPreferenceValues = sidebarPreferences?.value
 			</div>
 		</section>
 
-		<div class="mt-8 border-0 border-t border-divider pt-6">
+		<div :class="{ 'mt-8 border-0 border-t border-divider pt-6': !props.hideThemeSelector || !!projectLayouts }">
 			<div class="flex flex-col gap-6">
 				<AppearanceSettingRow
 					v-if="zoom && zoomEnabled"

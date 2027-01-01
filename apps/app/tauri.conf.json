@@ -96,13 +96,7 @@
 					"$CONFIG/caches/icons/*",
 					"$APPDATA/profiles/*/saves/*/icon.png",
 					"$APPCONFIG/profiles/*/saves/*/icon.png",
-					"$CONFIG/profiles/*/saves/*/icon.png",
-					"$APPDATA/themes/wallpapers/*",
-					"$APPCONFIG/themes/wallpapers/*",
-					"$CONFIG/themes/wallpapers/*",
-					"$APPDATA/themes/covers/*",
-					"$APPCONFIG/themes/covers/*",
-					"$CONFIG/themes/covers/*"
+					"$CONFIG/profiles/*/saves/*/icon.png"
 				],
 				"enable": true
 			},
@@ -115,7 +109,7 @@
 				"style-src": "'unsafe-inline' 'self'",
 				"script-src": "https://js.stripe.com https://widget.intercom.io https://js.intercomcdn.com https://tally.so/widgets/embed.js 'self'",
 				"frame-src": "https://modrinth.com https://staging.modrinth.com http://localhost:3000 https://www.youtube.com https://www.youtube-nocookie.com https://discord.com https://tally.so/popup/ https://js.stripe.com https://hooks.stripe.com https://*.intercom.io https://intercom-sheets.com https://www.intercom-reporting.com https://app.intercom.com 'self'",
-				"media-src": "'self' asset: http://asset.localhost blob: data: https://*.githubusercontent.com"
+				"media-src": "'self' https://*.githubusercontent.com"
 			}
 		}
 	}

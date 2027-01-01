@@ -4,7 +4,6 @@ import { useSessionStorage, useStorage } from '@vueuse/core'
 import { computed, type MaybeRefOrGetter, ref, toValue, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
-import { useLibraryCustomization } from '@/composables/use-library-customization'
 import { instanceGroupListQueryOptions } from '@/features/instances/groups/queries'
 import { useHiddenInstances } from '@/features/library/hidden-instances/use-hidden-instances'
 import {
@@ -52,7 +51,6 @@ export function useLibraryView({
 	const route = useRoute()
 	const router = useRouter()
 	const { hiddenIds } = useHiddenInstances()
-	const customization = useLibraryCustomization()
 
 	const installedInstances = computed(() => toValue(instances))
 	const search = useSessionStorage('library-search', '')
@@ -157,10 +155,8 @@ export function useLibraryView({
 	const tabFilters = computed<LibraryFilters>(() =>
 		activeTab.value === 'available' ? { ...filters.value, instanceType: [] } : filters.value,
 	)
-	const hasActiveFilters = computed(
-		() =>
-			Object.values(tabFilters.value).some((selectedValues) => selectedValues.length > 0) ||
-			customization.activeTagIds.length > 0,
+	const hasActiveFilters = computed(() =>
+		Object.values(tabFilters.value).some((selectedValues) => selectedValues.length > 0),
 	)
 	const collapsedSectionKeys = computed(() => new Set(displayState.value.collapsedGroups))
 	const getSectionKey = (sectionId: string) => `${displayState.value.group}:${sectionId}`
@@ -248,10 +244,8 @@ export function useLibraryView({
 
 	const instanceGroups = computed(() =>
 		groupLibraryInstances({
-			instances: tabInstances.value.filter(
-				(instance) =>
-					matchesLibraryFilters(instance, tabFilters.value, getInstanceType(instance)) &&
-					customization.matchesTagFilter(instance.id),
+			instances: tabInstances.value.filter((instance) =>
+				matchesLibraryFilters(instance, tabFilters.value, getInstanceType(instance)),
 			),
 			search: search.value,
 			sort: sortMode.value,

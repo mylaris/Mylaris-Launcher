@@ -90,7 +90,6 @@ import QuickInstanceSwitcher from '@/components/ui/QuickInstanceSwitcher.vue'
 import SharedInstanceInviteHandler from '@/components/ui/shared-instances/shared-instance-invite-handler/index.vue'
 import SplashScreen from '@/components/ui/SplashScreen.vue'
 import SurveyPopup from '@/components/ui/SurveyPopup.vue'
-import WallpaperLayer from '@/components/ui/WallpaperLayer.vue'
 import { useCheckDisableMouseover } from '@/composables/macCssFix.js'
 import { useAppEvent } from '@/composables/use-app-event'
 import { useAppSettings } from '@/composables/use-app-settings.ts'
@@ -98,7 +97,7 @@ import { useCustomThemes } from '@/composables/use-custom-themes.ts'
 import { useError } from '@/composables/use-error.js'
 import { useInstanceMetadataRefresh } from '@/composables/use-instance-metadata-refresh'
 import { useQuickInstanceLimit } from '@/composables/use-quick-instance-limit.ts'
-import { isDarkTheme, useTheme } from '@/composables/use-theme.ts'
+import { useTheme } from '@/composables/use-theme.ts'
 import { config } from '@/config'
 import { useBrowseRoutePrefetch } from '@/features/browse/use-browse-route-prefetch'
 import InstanceActionModals from '@/features/instances/instance-actions/instance-action-modals.vue'
@@ -765,22 +764,17 @@ async function setupApp() {
 		)
 	}
 
-	let resolvedTheme = theme
-	if (!localStorage.getItem('mylaris-default-theme-v1')) {
-		localStorage.setItem('mylaris-default-theme-v1', '1')
-		if (theme === 'dark') {
-			resolvedTheme = 'pastel-purple'
-			try {
-				await setSettings({ ...settings, theme: 'pastel-purple' })
-			} catch (err) {
-				console.warn('Failed to persist default pastel-purple theme:', err)
-			}
+	if (theme !== 'oled' || sync_theme_across_devices) {
+		try {
+			await setSettings({ ...settings, theme: 'oled', sync_theme_across_devices: false })
+		} catch (err) {
+			console.warn('Failed to persist locked oled theme:', err)
 		}
 	}
 
-	appTheme.preferred = resolvedTheme
+	appTheme.preferred = 'oled'
 	appTheme.advancedRendering = advanced_rendering
-	appTheme.syncAcrossDevices = sync_theme_across_devices
+	appTheme.syncAcrossDevices = false
 	appSettings.syncBehaviorAcrossDevices = sync_behavior_across_devices
 	appSettings.syncFeaturesAcrossDevices = sync_features_across_devices
 	appSettings.hideNametagSkinsPage = hide_nametag_skins_page
@@ -1042,29 +1036,18 @@ watch(
 		userPreferencesSync = userPreferencesSync
 			.then(async () => {
 				const settings = await getSettings()
-				const selectedTheme = preferences.appearance.auto ? 'system' : preferences.appearance.theme
 				const userId = credentials.value?.user_id ?? credentials.value?.user?.id
 				if (userId) {
 					rememberAccountAppearance(userId, preferences.appearance)
-				}
-				if (appTheme.syncAcrossDevices && isDarkTheme(preferences.appearance.theme)) {
-					appTheme.preferredDark = preferences.appearance.theme
 				}
 				const locale = preferences.localization.locale
 				const behavior = preferences.behavior
 				let settingsChanged = false
 
-				if (appTheme.syncAcrossDevices && appTheme.preferred !== selectedTheme) {
-					appTheme.preferred = selectedTheme
-				}
 				if (i18n.global.locale.value !== locale) {
 					await setLocale(locale)
 				}
 
-				if (appTheme.syncAcrossDevices && settings.theme !== selectedTheme) {
-					settings.theme = selectedTheme
-					settingsChanged = true
-				}
 				if (settings.locale !== locale) {
 					settings.locale = locale
 					settingsChanged = true
@@ -1299,14 +1282,8 @@ const accountSwitcherOptions = computed(() => [
 
 const isSwitchingAccount = ref(false)
 
-async function persistAppearanceTheme(appearance) {
-	const selectedTheme = appearance.auto ? 'system' : appearance.theme
-	appTheme.applyAccountAppearance(appearance)
-	const settings = await getSettings()
-	if (settings.theme !== selectedTheme) {
-		settings.theme = selectedTheme
-		await setSettings(settings)
-	}
+async function persistAppearanceTheme(_appearance) {
+	appTheme.preferred = 'oled'
 }
 
 async function completeAccountSwitch(task) {
@@ -2041,7 +2018,6 @@ provideAppUpdateDownloadProgress(appUpdateDownload)
 		:class="{ 'disable-advanced-rendering': !appTheme.advancedRendering }"
 		:style="{ '--right-bar-width': sidebarWidthPx }"
 	>
-		<WallpaperLayer />
 		<Transition name="fade">
 			<div
 				v-if="restarting"
@@ -2375,13 +2351,6 @@ provideAppUpdateDownloadProgress(appUpdateDownload)
 	/*z-index: 0; */
 	background-color: var(--color-raised-bg);
 	height: 100vh;
-}
-
-.app-grid-layout > .app-grid-statusbar,
-.app-grid-layout > header,
-.app-grid-layout > .app-grid-navbar {
-	position: relative;
-	z-index: 2;
 }
 
 .app-grid-navbar {

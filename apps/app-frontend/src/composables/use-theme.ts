@@ -1,4 +1,3 @@
-import { prepareThemeColorTransition } from '@modrinth/ui'
 import { computed, reactive, ref, watch } from 'vue'
 
 export const THEME_OPTIONS = [
@@ -36,75 +35,37 @@ export function isDarkTheme(theme: string): theme is DarkTheme {
 	return (DARK_THEMES as readonly string[]).includes(theme)
 }
 
-function loadPreferredTheme(): ColorTheme {
-	try {
-		const stored = window.localStorage.getItem(PREFERRED_THEME_KEY)
-		if (stored && (THEME_OPTIONS as readonly string[]).includes(stored)) {
-			return stored as ColorTheme
-		}
-	} catch {
-		// storage blocked or full
-	}
+const LOCKED_THEME: DarkTheme = 'oled'
 
+function applyLockedOledClasses(): void {
+	const html = document.documentElement
 	for (const option of THEME_OPTIONS) {
-		if (
-			option !== 'system' &&
-			option !== 'dark' &&
-			document.documentElement.classList.contains(`${option}-mode`)
-		) {
-			return option
-		}
+		html.classList.remove(`${option}-mode`)
 	}
-
-	if (document.documentElement.classList.contains('light-mode')) {
-		return 'light'
-	}
-
-	return 'pastel-purple'
+	html.classList.add('dark-mode', 'oled-mode')
 }
 
-function loadPreferredDarkTheme(): DarkTheme {
-	try {
-		const stored = window.localStorage.getItem(PREFERRED_DARK_THEME_KEY)
-		if (stored && isDarkTheme(stored)) {
-			return stored
-		}
-	} catch {
-		// storage blocked or full
-	}
-
-	return 'pastel-purple'
-}
-
-const preferred = ref<ColorTheme>(loadPreferredTheme())
-const preferredDark = ref<DarkTheme>(loadPreferredDarkTheme())
+const preferred = ref<ColorTheme>(LOCKED_THEME)
+const preferredDark = ref<DarkTheme>(LOCKED_THEME)
 const advancedRendering = ref(true)
 const syncAcrossDevices = ref(false)
 const nativeThemeQuery = window.matchMedia('(prefers-color-scheme: dark)')
 const native = ref<NativeTheme>(nativeThemeQuery.matches ? 'dark' : 'light')
-const active = computed<Theme>(() => {
-	if (preferred.value !== 'system') {
-		return preferred.value
-	}
-
-	return native.value === 'light' ? 'light' : preferredDark.value
-})
+const active = computed<Theme>(() => LOCKED_THEME)
 
 nativeThemeQuery.addEventListener('change', (event) => {
 	native.value = event.matches ? 'dark' : 'light'
 })
 
-watch(preferred, (selectedTheme) => {
-	if (isDarkTheme(selectedTheme)) {
-		preferredDark.value = selectedTheme
-	}
-})
-
 watch(
 	preferred,
-	(theme) => {
+	(selectedTheme) => {
+		if (selectedTheme !== LOCKED_THEME) {
+			preferred.value = LOCKED_THEME
+			return
+		}
 		try {
-			window.localStorage.setItem(PREFERRED_THEME_KEY, theme)
+			window.localStorage.setItem(PREFERRED_THEME_KEY, LOCKED_THEME)
 		} catch {
 			// storage blocked or full
 		}
@@ -112,46 +73,33 @@ watch(
 	{ immediate: true },
 )
 
-watch(preferredDark, (theme) => {
-	try {
-		window.localStorage.setItem(PREFERRED_DARK_THEME_KEY, theme)
-	} catch {
-		// storage blocked or full
-	}
-})
-
 watch(
-	active,
-	(theme, previousTheme) => {
-		if (previousTheme && previousTheme !== theme) {
-			prepareThemeColorTransition()
+	preferredDark,
+	(selectedTheme) => {
+		if (selectedTheme !== LOCKED_THEME) {
+			preferredDark.value = LOCKED_THEME
+			return
 		}
-
-		const html = document.documentElement
-		for (const option of THEME_OPTIONS) {
-			html.classList.remove(`${option}-mode`)
+		try {
+			window.localStorage.setItem(PREFERRED_DARK_THEME_KEY, LOCKED_THEME)
+		} catch {
+			// storage blocked or full
 		}
-		if (isDarkTheme(theme) && theme !== 'dark') {
-			html.classList.add('dark-mode')
-		}
-		html.classList.add(`${theme}-mode`)
 	},
 	{ immediate: true },
 )
 
-function applyAccountAppearance(appearance: { auto: boolean; theme: string }): void {
-	if (isDarkTheme(appearance.theme)) {
-		preferredDark.value = appearance.theme
-	}
+watch(
+	active,
+	() => {
+		applyLockedOledClasses()
+	},
+	{ immediate: true },
+)
 
-	if (appearance.auto) {
-		preferred.value = 'system'
-		return
-	}
-
-	if ((THEME_OPTIONS as readonly string[]).includes(appearance.theme)) {
-		preferred.value = appearance.theme as ColorTheme
-	}
+function applyAccountAppearance(_appearance: { auto: boolean; theme: string }): void {
+	preferred.value = LOCKED_THEME
+	preferredDark.value = LOCKED_THEME
 }
 
 const theme = reactive({

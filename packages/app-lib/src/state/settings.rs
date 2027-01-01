@@ -512,7 +512,7 @@ impl Theme {
             "dracula" => Theme::Dracula,
             "nord" => Theme::Nord,
             "rose-pine" => Theme::RosePine,
-            _ => Theme::PastelPurple,
+            _ => Theme::Oled,
         }
     }
 }

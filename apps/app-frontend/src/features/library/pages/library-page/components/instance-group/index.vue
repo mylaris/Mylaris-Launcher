@@ -20,7 +20,6 @@ import { useElementSize, useWindowSize } from '@vueuse/core'
 import { computed, nextTick, onErrorCaptured, onMounted, onUnmounted, ref, watch } from 'vue'
 
 import { useAppSettings } from '@/composables/use-app-settings.ts'
-import { useLibraryCustomization } from '@/composables/use-library-customization'
 import { injectInstanceCreation } from '@/features/instances/instance-creation-context'
 import { isUninstalledSharedInstance } from '@/features/library/library-instance'
 import { libraryGroupMessages } from '@/features/library/messages'
@@ -60,7 +59,6 @@ const props = withDefaults(
 
 const { formatMessage } = useVIntl()
 const appSettings = useAppSettings()
-const customization = useLibraryCustomization()
 const compactMode = computed(() => appSettings.compactInstanceCards)
 const { addNotification } = injectNotificationManager()
 const { isSectionCollapsed, setSectionCollapsed, isSearching, displayState } = injectLibraryView()
@@ -136,38 +134,18 @@ watch(
 )
 const remSize = ref(16)
 const gap = computed(() => remSize.value * 0.75)
-const hasTaggedInstances = computed(() =>
-	props.instanceGroup.instances.some((inst) => customization.getInstanceTags(inst.id).length > 0),
-)
 const columnCount = computed(() => {
-	const minWidth =
-		remSize.value *
-		(compactMode.value
-			? 15
-			: customization.wideCoverCards
-				? windowWidth.value < 1280
-					? 13
-					: 15
-				: windowWidth.value < 1280
-					? 8
-					: 10)
+	const minWidth = remSize.value * (compactMode.value ? 15 : windowWidth.value < 1280 ? 8 : 10)
 	return Math.max(1, Math.floor((gridWidth.value + gap.value) / (minWidth + gap.value)))
 })
 const cardWidth = computed(
 	() => (gridWidth.value - gap.value * (columnCount.value - 1)) / columnCount.value,
 )
-const cardHeight = computed(() => {
-	if (compactMode.value) {
-		return remSize.value * 3.875 + 2
-	}
-	if (customization.wideCoverCards) {
-		return (
-			Math.max(0, cardWidth.value - remSize.value * 1.5) * (9 / 16) +
-			remSize.value * (hasTaggedInstances.value ? 6.5 : 4.85)
-		)
-	}
-	return Math.max(0, cardWidth.value) + remSize.value * (hasTaggedInstances.value ? 5.0 : 3.375)
-})
+const cardHeight = computed(() =>
+	compactMode.value
+		? remSize.value * 3.875 + 2
+		: Math.max(0, cardWidth.value) + remSize.value * 3.375,
+)
 const gridHeight = computed(() =>
 	Math.max(
 		45,
