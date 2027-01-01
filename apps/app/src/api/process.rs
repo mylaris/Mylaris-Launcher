@@ -7,6 +7,7 @@ pub fn init<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
         .invoke_handler(tauri::generate_handler![
             process_get_all,
             process_get_by_instance_id,
+            process_get_stats,
             process_kill,
             process_wait_for,
         ])
@@ -23,6 +24,13 @@ pub async fn process_get_by_instance_id(
     instance_id: &str,
 ) -> Result<Vec<ProcessMetadata>> {
     Ok(process::get_by_instance_id(instance_id).await?)
+}
+
+#[tauri::command]
+pub async fn process_get_stats(
+    instance_id: &str,
+) -> Result<process::ProcessInstanceStats> {
+    Ok(process::get_stats(instance_id).await?)
 }
 
 #[tauri::command]

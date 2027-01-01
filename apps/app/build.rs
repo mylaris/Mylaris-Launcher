@@ -196,6 +196,7 @@ fn main() {
                     .commands(&[
                         "process_get_all",
                         "process_get_by_instance_id",
+                        "process_get_stats",
                         "process_kill",
                         "process_wait_for",
                     ])

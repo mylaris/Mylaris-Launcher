@@ -17,6 +17,11 @@ export async function get_all() {
 	return await invoke('plugin:process|process_get_all')
 }
 
+/// Gets live RAM, CPU, uptime, and JVM GC metrics for an instance
+export async function get_stats(instanceId) {
+	return await invoke('plugin:process|process_get_stats', { instanceId })
+}
+
 /// Kills a process by UUID
 export async function kill(uuid) {
 	return await invoke('plugin:process|process_kill', { uuid })

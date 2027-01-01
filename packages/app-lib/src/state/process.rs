@@ -601,6 +601,26 @@ impl ProcessManager {
             .collect()
     }
 
+    pub fn get_pids_for_instance(
+        &self,
+        instance_id: &str,
+    ) -> Vec<(ProcessMetadata, Option<u32>)> {
+        self.processes
+            .iter()
+            .filter(|entry| entry.value().metadata.instance_id == instance_id)
+            .map(|entry| {
+                let proc = entry.value();
+                let pid = match &proc.handle {
+                    ProcessHandle::Attached { child, .. } => child.id(),
+                    ProcessHandle::Detached { pid, .. } => {
+                        u32::try_from(*pid).ok()
+                    }
+                };
+                (proc.metadata.clone(), pid)
+            })
+            .collect()
+    }
+
     pub fn try_wait(
         &self,
         id: Uuid,

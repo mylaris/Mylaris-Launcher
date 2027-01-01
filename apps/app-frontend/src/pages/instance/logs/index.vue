@@ -6,6 +6,7 @@
 				{{ isRu ? 'Crash Doctor — анализ краша' : 'Crash Doctor — analyze crash' }}
 			</Button>
 		</div>
+		<ProcessMonitorCard :instance-id="instanceId" :playing="instancePage.playing.value" />
 		<ConsolePageLayout min-log-height="550px" />
 		<CrashDoctorModal ref="crashDoctorModal" />
 	</div>
@@ -23,6 +24,7 @@ import {
 import { useQuery } from '@tanstack/vue-query'
 import { computed, ref, shallowRef, triggerRef, watch, watchEffect } from 'vue'
 
+import ProcessMonitorCard from '@/components/ui/instance/ProcessMonitorCard.vue'
 import CrashDoctorModal from '@/components/ui/modal/CrashDoctorModal.vue'
 import { useAppEvent } from '@/composables/use-app-event'
 import { useInstanceConsole } from '@/composables/useInstanceConsole'
