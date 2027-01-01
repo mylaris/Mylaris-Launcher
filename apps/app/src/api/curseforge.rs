@@ -2,10 +2,12 @@ use std::sync::Arc;
 
 use tauri::{Emitter, Runtime};
 use theseus::curseforge::{
-    self, CfBlockedFile, CfCategory, CfClaimDownloadsResult, CfFilesResponse,
-    CfInstallModResult, CfInstallModpackResult, CfInstanceLink, CfKeyStatus,
-    CfMod, CfModpackUpdateInfo, CfProgressCallback, CfResolvedModpackRef,
-    CfSearchParams, CfSearchResponse, CfUpdateModpackResult,
+    self, CfApplyModUpdatesResult, CfBlockedFile, CfCategory,
+    CfClaimDownloadsResult, CfFilesResponse, CfInstallModResult,
+    CfInstallModpackResult, CfInstanceLink, CfInstanceModUpdates, CfKeyStatus,
+    CfMod, CfModUpdateSelection, CfModpackUpdateInfo, CfProgressCallback,
+    CfResolvedModpackRef, CfSearchParams, CfSearchResponse,
+    CfUpdateModpackResult,
 };
 
 use crate::api::Result;
@@ -31,6 +33,8 @@ pub fn init<R: Runtime>() -> tauri::plugin::TauriPlugin<R> {
             cf_resolve_modpack_ref,
             cf_check_modpack_update,
             cf_update_modpack,
+            cf_check_instance_mod_updates,
+            cf_apply_instance_mod_updates,
         ])
         .build()
 }
@@ -201,4 +205,19 @@ pub async fn cf_update_modpack<R: Runtime>(
         Some(cb),
     )
     .await?)
+}
+
+#[tauri::command]
+pub async fn cf_check_instance_mod_updates(
+    instance_id: String,
+) -> Result<CfInstanceModUpdates> {
+    Ok(curseforge::check_instance_mod_updates(&instance_id).await?)
+}
+
+#[tauri::command]
+pub async fn cf_apply_instance_mod_updates(
+    instance_id: String,
+    updates: Vec<CfModUpdateSelection>,
+) -> Result<CfApplyModUpdatesResult> {
+    Ok(curseforge::apply_instance_mod_updates(&instance_id, updates).await?)
 }

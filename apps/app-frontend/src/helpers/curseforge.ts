@@ -323,3 +323,59 @@ export async function cfUpdateModpack(
 		targetFileId,
 	})
 }
+
+export interface CfModUpdateCandidate {
+	modId: number
+	modName: string
+	modSlug: string
+	iconUrl?: string | null
+	currentFileId: number
+	currentFileName: string
+	currentRelPath: string
+	latestFileId: number
+	latestFileName: string
+	latestDisplayName: string
+	latestFileDate: string
+	releaseType: number
+}
+
+export interface CfInstanceModUpdates {
+	instanceId: string
+	checkedFiles: number
+	updates: CfModUpdateCandidate[]
+	skippedReason?: string | null
+}
+
+export interface CfModUpdateSelection {
+	modId: number
+	oldRelPath: string
+	newFileId: number
+}
+
+export interface CfModUpdateFailure {
+	modId: number
+	fileName: string
+	error: string
+}
+
+export interface CfApplyModUpdatesResult {
+	updatedCount: number
+	failed: CfModUpdateFailure[]
+	blockedFiles: CfBlockedFile[]
+}
+
+export async function cfCheckInstanceModUpdates(
+	instanceId: string,
+): Promise<CfInstanceModUpdates> {
+	return await invoke('plugin:curseforge|cf_check_instance_mod_updates', { instanceId })
+}
+
+export async function cfApplyInstanceModUpdates(
+	instanceId: string,
+	updates: CfModUpdateSelection[],
+): Promise<CfApplyModUpdatesResult> {
+	return await invoke('plugin:curseforge|cf_apply_instance_mod_updates', {
+		instanceId,
+		updates,
+	})
+}

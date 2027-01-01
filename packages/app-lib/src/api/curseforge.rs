@@ -154,6 +154,8 @@ pub struct CfFile {
     pub file_date: String,
     pub file_length: u64,
     #[serde(default)]
+    pub file_fingerprint: u32,
+    #[serde(default)]
     pub download_count: u64,
     pub download_url: Option<String>,
     #[serde(default)]
@@ -344,6 +346,11 @@ struct CfDescriptionWrapper {
 #[derive(Deserialize)]
 struct CfFilesListWrapper {
     data: Vec<CfFile>,
+}
+
+#[derive(Deserialize)]
+struct CfModsListWrapper {
+    data: Vec<CfMod>,
 }
 
 #[derive(Deserialize)]
@@ -1039,6 +1046,436 @@ fn mod_loader_to_cf_id(loader: ModLoader) -> Option<u32> {
     }
 }
 
+fn mod_loader_to_cf_name(loader: ModLoader) -> Option<&'static str> {
+    match loader {
+        ModLoader::Forge => Some("Forge"),
+        ModLoader::Fabric => Some("Fabric"),
+        ModLoader::Quilt => Some("Quilt"),
+        ModLoader::NeoForge => Some("NeoForge"),
+        _ => None,
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct CfModUpdateCandidate {
+    pub mod_id: u64,
+    pub mod_name: String,
+    pub mod_slug: String,
+    pub icon_url: Option<String>,
+    pub current_file_id: u64,
+    pub current_file_name: String,
+    pub current_rel_path: String,
+    pub latest_file_id: u64,
+    pub latest_file_name: String,
+    pub latest_display_name: String,
+    pub latest_file_date: String,
+    pub release_type: u32,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct CfInstanceModUpdates {
+    pub instance_id: String,
+    pub checked_files: usize,
+    pub updates: Vec<CfModUpdateCandidate>,
+    pub skipped_reason: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct CfModUpdateSelection {
+    pub mod_id: u64,
+    pub old_rel_path: String,
+    pub new_file_id: u64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct CfModUpdateFailure {
+    pub mod_id: u64,
+    pub file_name: String,
+    pub error: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct CfApplyModUpdatesResult {
+    pub updated_count: usize,
+    pub failed: Vec<CfModUpdateFailure>,
+    pub blocked_files: Vec<CfBlockedFile>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CfFingerprintMatch {
+    id: u64,
+    file: CfFile,
+    #[serde(default)]
+    latest_files: Vec<CfFile>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CfFingerprintData {
+    #[serde(default)]
+    exact_matches: Vec<CfFingerprintMatch>,
+}
+
+#[derive(Deserialize)]
+struct CfFingerprintResponse {
+    data: CfFingerprintData,
+}
+
+/// Computes the CurseForge Murmur2 (seed `1`) fingerprint over non-whitespace bytes.
+pub fn compute_cf_fingerprint(bytes: &[u8]) -> u32 {
+    const M: u32 = 0x5bd1_e995;
+    const R: u32 = 24;
+
+    let filtered: Vec<u8> = bytes
+        .iter()
+        .copied()
+        .filter(|b| !matches!(*b, 0x09 | 0x0A | 0x0D | 0x20))
+        .collect();
+
+    let len = filtered.len() as u32;
+    let mut h: u32 = 1 ^ len;
+
+    let mut chunks = filtered.chunks_exact(4);
+    for chunk in &mut chunks {
+        let mut k = u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+        k = k.wrapping_mul(M);
+        k ^= k >> R;
+        k = k.wrapping_mul(M);
+        h = h.wrapping_mul(M);
+        h ^= k;
+    }
+
+    let rem = chunks.remainder();
+    match rem.len() {
+        3 => {
+            h ^= (rem[2] as u32) << 16;
+            h ^= (rem[1] as u32) << 8;
+            h ^= rem[0] as u32;
+            h = h.wrapping_mul(M);
+        }
+        2 => {
+            h ^= (rem[1] as u32) << 8;
+            h ^= rem[0] as u32;
+            h = h.wrapping_mul(M);
+        }
+        1 => {
+            h ^= rem[0] as u32;
+            h = h.wrapping_mul(M);
+        }
+        _ => {}
+    }
+
+    h ^= h >> 13;
+    h = h.wrapping_mul(M);
+    h ^= h >> 15;
+    h
+}
+
+fn select_compatible_latest_cf_file<'a>(
+    current: &CfFile,
+    latest_files: &'a [CfFile],
+    game_version: &str,
+    loader_name: Option<&str>,
+) -> Option<&'a CfFile> {
+    let mut candidates: Vec<&CfFile> = latest_files
+        .iter()
+        .filter(|f| {
+            let matches_gv = game_version.is_empty()
+                || f.game_versions.iter().any(|v| v == game_version);
+            let matches_loader = loader_name.is_none_or(|name| {
+                f.game_versions
+                    .iter()
+                    .any(|v| v.eq_ignore_ascii_case(name))
+            });
+            let is_newer = f.id != current.id
+                && (f.file_date > current.file_date || f.id > current.id);
+            matches_gv && matches_loader && is_newer
+        })
+        .collect();
+
+    candidates.sort_by(|a, b| {
+        let rank = |rt: u32| match rt {
+            1 => 0u8,
+            2 => 1u8,
+            _ => 2u8,
+        };
+        rank(a.release_type)
+            .cmp(&rank(b.release_type))
+            .then_with(|| b.file_date.cmp(&a.file_date))
+            .then_with(|| b.id.cmp(&a.id))
+    });
+
+    candidates.into_iter().next()
+}
+
+/// Checks active `mods/*.jar` files in an instance against CurseForge fingerprints
+/// to find newer compatible releases.
+pub async fn check_instance_mod_updates(
+    instance_id: &str,
+) -> crate::Result<CfInstanceModUpdates> {
+    let api_key = match require_api_key().await {
+        Ok(key) => key,
+        Err(_) => {
+            return Ok(CfInstanceModUpdates {
+                instance_id: instance_id.to_string(),
+                checked_files: 0,
+                updates: Vec::new(),
+                skipped_reason: Some("CurseForge API key not configured".into()),
+            });
+        }
+    };
+
+    let state = State::get().await?;
+    let meta = crate::api::instance::get(instance_id)
+        .await?
+        .ok_or_else(|| {
+            crate::ErrorKind::InputError(format!("unknown instance id {instance_id}"))
+        })?;
+
+    let game_version = meta.applied_content_set.game_version.clone();
+    let loader_name = mod_loader_to_cf_name(meta.applied_content_set.loader);
+    let mods_dir = state
+        .directories
+        .instances_dir()
+        .join(&meta.instance.path)
+        .join("mods");
+
+    let Ok(mut entries) = tokio::fs::read_dir(&mods_dir).await else {
+        return Ok(CfInstanceModUpdates {
+            instance_id: instance_id.to_string(),
+            checked_files: 0,
+            updates: Vec::new(),
+            skipped_reason: None,
+        });
+    };
+
+    let mut fp_to_file: HashMap<u32, (String, String)> = HashMap::new();
+    let mut fingerprints = Vec::new();
+    while let Ok(Some(entry)) = entries.next_entry().await {
+        let Ok(file_type) = entry.file_type().await else {
+            continue;
+        };
+        if !file_type.is_file() {
+            continue;
+        }
+        let file_name = entry.file_name().to_string_lossy().into_owned();
+        if !file_name.to_ascii_lowercase().ends_with(".jar") {
+            continue;
+        }
+        let Ok(bytes) = tokio::fs::read(entry.path()).await else {
+            continue;
+        };
+        let fp = compute_cf_fingerprint(&bytes);
+        let rel_path = format!("mods/{file_name}");
+        if fp_to_file.insert(fp, (file_name, rel_path)).is_none() {
+            fingerprints.push(fp);
+        }
+    }
+
+    let checked_files = fingerprints.len();
+    if fingerprints.is_empty() {
+        return Ok(CfInstanceModUpdates {
+            instance_id: instance_id.to_string(),
+            checked_files: 0,
+            updates: Vec::new(),
+            skipped_reason: None,
+        });
+    }
+
+    let fp_url = format!("{CURSEFORGE_API_BASE}/v1/fingerprints/432");
+    let mut matches = Vec::new();
+    for chunk in fingerprints.chunks(500) {
+        let response = REQWEST_CLIENT
+            .post(&fp_url)
+            .header("x-api-key", &api_key)
+            .header("Accept", "application/json")
+            .json(&serde_json::json!({ "fingerprints": chunk }))
+            .send()
+            .await?;
+        let parsed: CfFingerprintResponse =
+            decode_cf_json(response, "CurseForge fingerprints API error").await?;
+        matches.extend(parsed.data.exact_matches);
+    }
+
+    let mut pending: Vec<(CfFingerprintMatch, CfFile, String, String)> = Vec::new();
+    let mut mod_ids = Vec::new();
+    let mut seen_mods = HashSet::new();
+
+    for m in matches {
+        let fp = m.file.file_fingerprint;
+        let Some((local_name, rel_path)) = fp_to_file.get(&fp).cloned() else {
+            continue;
+        };
+        let Some(latest) = select_compatible_latest_cf_file(
+            &m.file,
+            &m.latest_files,
+            &game_version,
+            loader_name,
+        )
+        .cloned() else {
+            continue;
+        };
+        if seen_mods.insert(m.id) {
+            mod_ids.push(m.id);
+        }
+        pending.push((m, latest, local_name, rel_path));
+    }
+
+    if pending.is_empty() {
+        return Ok(CfInstanceModUpdates {
+            instance_id: instance_id.to_string(),
+            checked_files,
+            updates: Vec::new(),
+            skipped_reason: None,
+        });
+    }
+
+    let mut mods_map: HashMap<u64, CfMod> = HashMap::new();
+    let mods_url = format!("{CURSEFORGE_API_BASE}/v1/mods");
+    for chunk in mod_ids.chunks(100) {
+        if let Ok(resp) = REQWEST_CLIENT
+            .post(&mods_url)
+            .header("x-api-key", &api_key)
+            .header("Accept", "application/json")
+            .json(&serde_json::json!({ "modIds": chunk }))
+            .send()
+            .await
+            && let Ok(wrapper) =
+                decode_cf_json::<CfModsListWrapper>(resp, "CurseForge batch mods error").await
+        {
+            for mod_info in wrapper.data {
+                mods_map.insert(mod_info.id, mod_info);
+            }
+        }
+    }
+
+    let mut updates: Vec<CfModUpdateCandidate> = pending
+        .into_iter()
+        .map(|(m, latest, local_name, rel_path)| {
+            let info = mods_map.get(&m.id);
+            let mod_name = info
+                .map(|i| i.name.clone())
+                .unwrap_or_else(|| format!("CurseForge Mod {}", m.id));
+            let mod_slug = info.map(|i| i.slug.clone()).unwrap_or_default();
+            let icon_url = info
+                .and_then(|i| i.logo.as_ref())
+                .and_then(|l| l.thumbnail_url.clone().or_else(|| l.url.clone()));
+
+            CfModUpdateCandidate {
+                mod_id: m.id,
+                mod_name,
+                mod_slug,
+                icon_url,
+                current_file_id: m.file.id,
+                current_file_name: local_name,
+                current_rel_path: rel_path,
+                latest_file_id: latest.id,
+                latest_file_name: latest.file_name,
+                latest_display_name: latest.display_name,
+                latest_file_date: latest.file_date,
+                release_type: latest.release_type,
+            }
+        })
+        .collect();
+    updates.sort_by(|a, b| a.mod_name.to_lowercase().cmp(&b.mod_name.to_lowercase()));
+
+    Ok(CfInstanceModUpdates {
+        instance_id: instance_id.to_string(),
+        checked_files,
+        updates,
+        skipped_reason: None,
+    })
+}
+
+/// Applies selected CurseForge mod updates inside an instance and removes
+/// replaced `.jar` files once the new file is installed cleanly.
+pub async fn apply_instance_mod_updates(
+    instance_id: &str,
+    updates: Vec<CfModUpdateSelection>,
+) -> crate::Result<CfApplyModUpdatesResult> {
+    let api_key = require_api_key().await?;
+    let state = State::get().await?;
+    let meta = crate::api::instance::get(instance_id)
+        .await?
+        .ok_or_else(|| {
+            crate::ErrorKind::InputError(format!("unknown instance id {instance_id}"))
+        })?;
+    let instance_dir = state.directories.instances_dir().join(&meta.instance.path);
+
+    let mut updated_count = 0usize;
+    let mut failed = Vec::new();
+    let mut blocked_files = Vec::new();
+
+    for selection in updates {
+        let mod_info = match get_mod(selection.mod_id).await {
+            Ok(info) => info,
+            Err(err) => {
+                failed.push(CfModUpdateFailure {
+                    mod_id: selection.mod_id,
+                    file_name: selection.old_rel_path,
+                    error: err.to_string(),
+                });
+                continue;
+            }
+        };
+        let file = match get_mod_file(selection.mod_id, selection.new_file_id, &api_key).await {
+            Ok(file) => file,
+            Err(err) => {
+                failed.push(CfModUpdateFailure {
+                    mod_id: selection.mod_id,
+                    file_name: selection.old_rel_path,
+                    error: err.to_string(),
+                });
+                continue;
+            }
+        };
+
+        let new_file_name = file.file_name.clone();
+        match install_mod_file_resolved(instance_id, mod_info, file, &state).await {
+            Ok(res) => {
+                let is_main_blocked = res
+                    .blocked_files
+                    .iter()
+                    .any(|b| b.project_id == selection.mod_id && b.file_id == selection.new_file_id);
+                blocked_files.extend(res.blocked_files);
+
+                if !is_main_blocked && res.installed_path.is_some() {
+                    updated_count += 1;
+                    let old_name = Path::new(&selection.old_rel_path)
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("");
+                    if !old_name.is_empty()
+                        && !old_name.eq_ignore_ascii_case(&new_file_name)
+                        && let Some(clean_rel) = sanitize_zip_relative_path(&selection.old_rel_path)
+                    {
+                        let _ = tokio::fs::remove_file(instance_dir.join(clean_rel)).await;
+                    }
+                }
+            }
+            Err(err) => {
+                failed.push(CfModUpdateFailure {
+                    mod_id: selection.mod_id,
+                    file_name: new_file_name,
+                    error: err.to_string(),
+                });
+            }
+        }
+    }
+
+    Ok(CfApplyModUpdatesResult {
+        updated_count,
+        failed,
+        blocked_files,
+    })
+}
+
 async fn list_existing_instance_filenames(
     instance_id: &str,
     state: &State,
@@ -1597,6 +2034,22 @@ async fn delete_instance_link(instance_dir: &Path) -> crate::Result<()> {
         tokio::fs::remove_file(&path).await?;
     }
     Ok(())
+}
+
+pub(crate) async fn get_instance_modpack_url(
+    instance_dir: &Path,
+) -> Option<String> {
+    let link = read_instance_link(instance_dir).await.ok()??;
+    if let Some(url) = link.website_url.filter(|u| !u.trim().is_empty()) {
+        return Some(url);
+    }
+    if !link.mod_slug.trim().is_empty() {
+        return Some(format!(
+            "https://www.curseforge.com/minecraft/modpacks/{}",
+            link.mod_slug.trim()
+        ));
+    }
+    None
 }
 
 fn mod_website_url(mod_info: &CfMod) -> Option<String> {
@@ -3679,6 +4132,7 @@ mod tests {
             release_type: 1,
             file_date: "2026-01-01T00:00:00Z".to_string(),
             file_length: 1024,
+            file_fingerprint: 0,
             download_count: 100,
             download_url: None,
             game_versions: game_versions.into_iter().map(str::to_string).collect(),
@@ -3932,5 +4386,41 @@ mod tests {
         let serialized = serde_json::to_string(&link).unwrap();
         let deserialized: CfInstanceLink = serde_json::from_str(&serialized).unwrap();
         assert_eq!(link, deserialized);
+    }
+
+    #[test]
+    fn compute_cf_fingerprint_ignores_whitespace_and_is_deterministic() {
+        let a = compute_cf_fingerprint(b"hello world\n\t\r ");
+        let b = compute_cf_fingerprint(b"helloworld");
+        assert_eq!(a, b);
+        assert_ne!(a, compute_cf_fingerprint(b"hello!"));
+    }
+
+    #[test]
+    fn select_compatible_latest_cf_file_prefers_release_and_matches_loader() {
+        let make_file = |id: u64, date: &str, rt: u32, gvs: &[&str]| CfFile {
+            id,
+            mod_id: 1,
+            display_name: format!("file-{id}"),
+            file_name: format!("mod-{id}.jar"),
+            release_type: rt,
+            file_date: date.to_string(),
+            file_length: 100,
+            file_fingerprint: 0,
+            download_count: 0,
+            download_url: None,
+            game_versions: gvs.iter().map(|s| (*s).to_string()).collect(),
+            hashes: Vec::new(),
+            dependencies: Vec::new(),
+        };
+        let current = make_file(10, "2026-01-01T00:00:00Z", 1, &["1.21.4", "Fabric"]);
+        let latest = vec![
+            make_file(11, "2026-02-01T00:00:00Z", 2, &["1.21.4", "Fabric"]),
+            make_file(12, "2026-01-15T00:00:00Z", 1, &["1.21.4", "Fabric"]),
+            make_file(13, "2026-03-01T00:00:00Z", 1, &["1.21.4", "Forge"]),
+        ];
+        let picked = select_compatible_latest_cf_file(&current, &latest, "1.21.4", Some("Fabric"))
+            .unwrap();
+        assert_eq!(picked.id, 12);
     }
 }

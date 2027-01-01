@@ -561,6 +561,8 @@ fn main() {
                         "cf_resolve_modpack_ref",
                         "cf_check_modpack_update",
                         "cf_update_modpack",
+                        "cf_check_instance_mod_updates",
+                        "cf_apply_instance_mod_updates",
                     ])
                     .default_permission(
                         DefaultPermissionRule::AllowAllCommands,
